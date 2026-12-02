@@ -595,6 +595,9 @@ function normalizeText(value) {
     .replace(/گیریبکس/g, "گیربکس").replace(/گیریس/g, "گریس")
     .replace(/(?:منبع|مخزن)(?:\s+انبساط)?/g, "قمقمه")
     .replace(/(?:شلگیر|شولگیر|گل\s*پخش\s*کن)/g, "شلگیر")
+    // چپقی، چاپوقی و سیبک فرمان نام‌های یک قطعه هستند؛ فرمون نیز فرمان محسوب می‌شود.
+    .replace(/(?:چپقی|چاپوقی|سیبک\s*فرمان)/g, "سیبک فرمان")
+    .replace(/فرمون/g, "فرمان")
     .replace(/مهره/g, "فشنگی").replace(/صافی/g, "فیلتر")
     .replace(/کلاج/g, "کلاچ").replace(/دیسک و صفحه/g, "کیت کلاچ")
     // یکسان‌سازی نام‌های رایج یک قطعه: کلگی پلوس، سرپلوس و کله پلوس
@@ -617,7 +620,7 @@ const q = document.getElementById("q"), rows = document.getElementById("rows"), 
 // نرمال‌سازی نام و کد فقط یک بار انجام می‌شود تا جست‌وجوی زنده سبک‌تر باشد.
 const indexedProducts = products.map((p, index) => ({
   p, index, code: normalizeText(p.code), name: normalizeText(p.name),
-  unit: normalizeText(p.unit), haystack: normalizeText([p.code, p.name, p.unit].join(" "))
+  unit: normalizeText(p.unit), haystack: normalizeText([p.code, p.name, p.unit].join(" ")) + " " + normalizeText(p.name).replace(/\s+/g, "")
 }));
 // پیشنهاد نزدیک‌ترین کالاها وقتی جست‌وجوی دقیق نتیجه‌ای نداشته باشد.
 function tokenClose(a, b) {
@@ -666,7 +669,7 @@ function render(resetLimit = true) {
   const query = normalizeText(q.value);
   if (resetLimit || query !== lastQuery) visibleLimit = 120;
   lastQuery = query;
-  const terms = query ? query.split(" ").filter(Boolean) : [];
+  const terms = query ? [...query.split(" ").filter(Boolean), ...(query.includes(" ") ? [query.replace(/\s+/g, "")] : [])] : [];
   let filtered;
   if (!terms.length) {
     filtered = indexedProducts;
