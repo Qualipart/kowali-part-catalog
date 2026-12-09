@@ -964,19 +964,31 @@ function finishOrder(msg, href, linkText, opts) {
   if (href) { l.href = href; l.textContent = linkText; l.hidden = false; } else { l.hidden = true; }
   doneModal.hidden = false; document.body.style.overflow = "hidden"; doneClose.focus();
 }
+function orderPrice(code) {
+  const p = (typeof productPrices !== "undefined" && productPrices[String(code)]) || {};
+  const term = selectedPayment();
+  const wanted = term.includes("۹۰ و ۱۲۰") ? "d90120" : term.includes("۶۰ و ۹۰") ? "d6090" : "cash";
+  const valid = key => p[key] !== undefined && p[key] !== null && p[key] !== "" && Number.isFinite(Number(p[key])) && Number(p[key]) > 0;
+  if (valid(wanted)) return { type: wanted, price: Number(p[wanted]) };
+  for (const key of ["d90120", "d6090", "check", "cash", "single"]) {
+    if (valid(key)) return { type: key, price: Number(p[key]) };
+  }
+  return { type: "zero", price: 0 };
+}
 function orderText() {
   const name = nameEl.value.trim(), phone = normPhone(phoneEl.value), note = document.getElementById("cartNote").value.trim();
   const lines = ["سفارش از کاتالوگ کوالی پارت"];
   lines.push("نام: " + name, "شماره همراه: " + phone, "نحوه تسویه: " + selectedPayment());
   lines.push("————————");
-  let i = 1;
+  let i = 1, total = 0;
   cart.forEach((n, code) => {
-    const p = byCode.get(code);
-    lines.push(`${i++}) ${p.name}`, `   کد: ${code} | تعداد: ${n} ${p.unit || "عدد"}`);
+    const p = byCode.get(code), pricing = orderPrice(code), lineTotal = pricing.price * n;
+    total += lineTotal;
+    lines.push(`${i++}) ${p.name}`, `   کد: ${code} | تعداد: ${n} ${p.unit || "عدد"}`, `   قیمت واحد: ${faNum(pricing.price)} ریال | مبلغ: ${faNum(lineTotal)} ریال`);
   });
-  lines.push("————————");
+  lines.push("————————", "جمع کل: " + faNum(total) + " ریال");
   if (note) lines.push("توضیحات: " + note);
-  return lines.join("\n");
+  return lines.join("\\n");
 }
 const cartToast = document.getElementById("cartToast");
 function say(t) { cartToast.textContent = t; cartToast.classList.add("show"); clearTimeout(say.t); say.t = setTimeout(() => cartToast.classList.remove("show"), 2600); }
@@ -997,20 +1009,33 @@ if (ORDER_API) {
 }
 directBtn.addEventListener("click", async () => {
   if (!ready() || directBtn.disabled) return;
-  const old = directBtn.textContent; directBtn.disabled = true; directBtn.textContent = "در حال ارسال…";
+  const old = directBtn.textContent; directBtn.disabled = true;
+  const payment = selectedPayment();
   const body = {
-    name: nameEl.value.trim(), phone: normPhone(phoneEl.value), paymentTerm: selectedPayment(), note: "نحوه تسویه: " + selectedPayment() + (document.getElementById("cartNote").value.trim() ? "\n" + document.getElementById("cartNote").value.trim() : ""), page: location.origin + location.pathname,
-    items: [...cart].map(([code, n]) => { const p = byCode.get(code); return { code, name: p.name, unit: p.unit || "عدد", qty: n }; })
+    name: nameEl.value.trim(), phone: normPhone(phoneEl.value), paymentTerm: payment,
+    note: "نحوه تسویه: " + payment + (document.getElementById("cartNote").value.trim() ? "\\n" + document.getElementById("cartNote").value.trim() : ""),
+    page: location.origin + location.pathname,
+    items: [...cart].map(([code, n]) => { const p = byCode.get(code), pricing = orderPrice(code); return { code, name: p.name, unit: p.unit || "عدد", qty: n, priceType: pricing.type, unitPrice: pricing.price, totalPrice: pricing.price * n }; })
   };
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+  let lastError = null, sent = false;
   try {
-    const r = await fetch(ORDER_API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) { const er = new Error("fail"); er.info = "کد " + (j.error || r.status) + (j.status ? " / " + j.status : "") + (j.detail ? " / " + String(j.detail).slice(0, 120) : ""); throw er; }
-    finishOrder("سفارش شما برای واحد فروش ارسال شد. همکاران ما به‌زودی با شما تماس می‌گیرند.", null, null, { ok: true, title: "سفارش شما با موفقیت ارسال شد" });
-  } catch (e) {
-    showErr("ارسال سفارش انجام نشد و ارتباط با سرور برقرار نشد. در صورت امکان با اینترنت همراه اول دوباره امتحان کنید یا VPN خود را روشن کنید. همچنین می‌توانید از دکمه‌های ارسال دستی در ایتا یا پیامک استفاده کنید. (" + (e.info || "خطای اتصال") + ")", null);
-  } finally { clearTimeout(tm); directBtn.disabled = false; directBtn.textContent = old; }
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      directBtn.textContent = `تلاش برای ارسال ${faNum(attempt)} از ۳…`;
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+      try {
+        const r = await fetch(ORDER_API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { const er = new Error("fail"); er.info = "کد " + (j.error || r.status) + (j.status ? " / " + j.status : "") + (j.detail ? " / " + String(j.detail).slice(0, 120) : ""); throw er; }
+        sent = true; break;
+      } catch (e) { lastError = e; }
+      finally { clearTimeout(tm); }
+    }
+    if (sent) finishOrder("سفارش شما برای واحد فروش ارسال شد. همکاران ما به‌زودی با شما تماس می‌گیرند.", null, null, { ok: true, title: "سفارش شما با موفقیت ارسال شد" });
+    else {
+      const info = lastError?.info || (lastError?.name === "AbortError" ? "پاسخ سرور دریافت نشد" : "خطای اتصال");
+      showErr("ارسال سفارش پس از ۳ بار تلاش ناموفق بود. در صورت امکان با اینترنت همراه اول دوباره امتحان کنید یا VPN خود را روشن کنید. همچنین می‌توانید از دکمه‌های ارسال دستی در ایتا یا پیامک استفاده کنید. (" + info + ")", null);
+    }
+  } finally { directBtn.disabled = false; directBtn.textContent = old; }
 });
 // ---- تولید فایل پارسیان (.Mop) از روی قالب نمونه ----
 const PARSIAN_TEMPLATE = "parsian-template.mop"; // نمونه فاکتور پارسیان کنار index.html
