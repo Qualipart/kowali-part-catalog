@@ -634,7 +634,7 @@ function numberWordsToDigits(text){
  for(const w of words){if(w==='و'&&used){continue;}if(Object.prototype.hasOwnProperty.call(faNumberWords,w)){current+=faNumberWords[w];used=true;group.push(w);}else if(w==='هزار'){total+=(current||1)*1000;current=0;used=true;group=[];}else{flush();out.push(w);}}
  flush();return out.join(' ');
 }
-function normalizeText(value, preserveNumberWords = false) {
+function normalizeText(value, preserveNumberWords = false, noExpand = false) {
   const faDigits = "۰۱۲۳۴۵۶۷۸۹", arDigits = "٠١٢٣٤٥٦٧٨٩";
   const baseText = String(value ?? "").toLocaleLowerCase("fa")
     .replace(/[۰-۹]/g, d => String(faDigits.indexOf(d)))
@@ -680,7 +680,7 @@ function normalizeText(value, preserveNumberWords = false) {
   const extra = [];
   if (hasBrakePump) extra.push("پمپ سیلندر ترمز");
   if (hasBrakeCable) extra.push("سیم کابل ترمز");
-  return extra.length ? finalNormalized + " " + extra.join(" ") : finalNormalized;
+  return extra.length && !noExpand ? finalNormalized + " " + extra.join(" ") : finalNormalized;
 }
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -693,6 +693,240 @@ const indexedProducts = products.map((p, index) => ({
   // نسخهٔ بدون فاصله برای یکسان‌سازی «دوسر پیچ» و «دو سر پیچ»
   compact: normalizeText([p.code, p.name, p.unit].join(" "), true).replace(/\s+/g, "")
 }));
+// ===== موتور جست‌وجوی هوشمند: چسبیده/جدا، جابه‌جا، عدد دقیق، غلط تایپی =====
+const SmartSearch = (function () {
+  const NUMALIAS = {};
+  for (const k of Object.keys(faNumberWords)) {
+    const nk = normalizeText(k, true, true);
+    if (nk) NUMALIAS[nk] = String(faNumberWords[k]);
+  }
+  const POS = {"جلو": "عقب", "عقب": "جلو", "چپ": "راست", "راست": "چپ"};
+  const isDigits = s => /^[0-9]+$/.test(s);
+  const splitWords = s => (String(s).match(/[\u0600-\u06FF]+|[a-z]+|[0-9]+/g) || []);
+  const dedupe = a => [...new Set(a)];
+
+  // ایندکس: هر کالا یک‌بار آماده می‌شود تا جست‌وجوی زنده سبک بماند
+  const items = indexedProducts.map(ref => {
+    const text = normalizeText([ref.p.code, ref.p.name, ref.p.unit].join(" "), true);
+    const orig = splitWords(text);
+    const words = orig.slice();
+    for (const w of orig) if (NUMALIAS[w]) words.push(NUMALIAS[w]);
+    let compact = "";
+    const starts = new Set();
+    for (const w of orig) { starts.add(compact.length); compact += w; }
+    return {ref, words, wset: new Set(words), compact, starts, code: String(ref.p.code || ""),
+            nameN: normalizeText(ref.p.name, true), n: orig.length};
+  });
+
+  const vocab = new Set();
+  for (const e of items) for (const w of e.words) if (!isDigits(w) && w.length >= 2) vocab.add(w);
+  for (const k of Object.keys(NUMALIAS)) if (k.length >= 2) vocab.add(k);
+  const vocabArr = [...vocab];
+  const prefixSet = new Set();
+  for (const w of vocabArr) for (let i = 3; i <= Math.min(w.length, 14); i++) prefixSet.add(w.slice(0, i));
+
+  // فاصلهٔ ویرایشی (با جابه‌جایی دو حرف کنار هم)
+  function dist(a, b, max) {
+    const la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > max) return max + 1;
+    let p2 = null, p1 = Array.from({length: lb + 1}, (_, j) => j);
+    for (let i = 1; i <= la; i++) {
+      const cur = [i]; let mn = i;
+      for (let j = 1; j <= lb; j++) {
+        let v = Math.min(cur[j - 1] + 1, p1[j] + 1, p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+        cur[j] = v; if (v < mn) mn = v;
+      }
+      if (mn > max) return max + 1;
+      p2 = p1; p1 = cur;
+    }
+    return p1[lb];
+  }
+  const fuzzyCache = new Map();
+  function fuzzy(t, max) {
+    const key = t + "|" + max;
+    let r = fuzzyCache.get(key);
+    if (r) return r;
+    r = [];
+    for (const w of vocabArr) {
+      if (w === t) continue;
+      if (dist(t, w, max) <= max || (w.length > t.length && t.length >= 4 && dist(t, w.slice(0, t.length), max) <= max)) r.push(w);
+    }
+    fuzzyCache.set(key, r);
+    return r;
+  }
+
+  // شکستن کلمهٔ چسبیده به واژه‌های کاتالوگ: «پلوسپراید» → «پلوس» + «پراید»
+  function segment(p) {
+    const n = p.length;
+    if (n < 4 || n > 40) return null;
+    const best = new Array(n + 1).fill(null);
+    best[0] = {c: 0, q: 0, prev: -1};
+    for (let i = 1; i <= n; i++) {
+      for (let j = Math.max(0, i - 16); j < i; j++) {
+        const b = best[j]; if (!b) continue;
+        const len = i - j; if (len < 2) continue;
+        const w = p.slice(j, i);
+        if (!(vocab.has(w) || (i === n && len >= 3 && prefixSet.has(w)))) continue;
+        const c = b.c + 1, q = b.q + len * len, cur = best[i];
+        if (!cur || c < cur.c || (c === cur.c && q > cur.q)) best[i] = {c, q, prev: j};
+      }
+    }
+    if (!best[n] || best[n].c > 5) return null;
+    const out = [];
+    for (let i = n; i > 0; i = best[i].prev) out.unshift(p.slice(best[i].prev, i));
+    return out;
+  }
+
+  function variants(raw) {
+    const base = normalizeText(raw, true, true);
+    if (!base) return [];
+    const pieces = splitWords(base);
+    if (!pieces.length) return [];
+    let changed = false;
+    const v2 = [];
+    for (const p of pieces) {
+      if (isDigits(p) || vocab.has(p) || NUMALIAS[p] || p.length < 4) { v2.push(p); continue; }
+      const seg = segment(p);
+      if (seg && seg.length > 1) { v2.push(...seg); changed = true; } else v2.push(p);
+    }
+    const vs = [dedupe(pieces)];
+    if (changed) vs.push(dedupe(v2));
+    // واژه‌های خیلی کوتاه به واژهٔ بعدی می‌چسبند: «دو سر پیچ» ≈ «دوسر پیچ»
+    for (const base of vs.slice()) {
+      const merged = []; let did = false;
+      for (let i = 0; i < base.length; i++) {
+        const w = base[i], nx = base[i + 1];
+        if (nx && !isDigits(w) && !isDigits(nx) && w.length <= 2 && !POS[w]) { merged.push(w + nx); i++; did = true; }
+        else merged.push(w);
+      }
+      if (did) vs.push(dedupe(merged));
+    }
+    return vs;
+  }
+
+  // امتیاز یک واژهٔ جست‌وجو برای یک کالا (۰ = پیدا نشد)
+  function tokScore(e, t, relaxed, many) {
+    if (e.wset.has(t)) return 100;
+    if (isDigits(t)) {
+      // عدد باید دقیق باشد (۱۹ با ۱۹۰ قاطی نشود)؛ کد کالا و حالت نرم‌تر استثناست
+      if (t.length >= 4 || relaxed) {
+        let best = 0;
+        for (const w of e.words) {
+          if (!isDigits(w)) continue;
+          if (w.startsWith(t)) best = Math.max(best, 85);
+          else if (t.length >= 4 && w.includes(t)) best = Math.max(best, 60);
+        }
+        if (best) return best;
+        if (t.length >= 4 && e.code.includes(t)) return 70;
+      }
+      return 0;
+    }
+    const al = NUMALIAS[t];
+    if (al && e.wset.has(al)) return 96;
+    if (t.length >= 2) {
+      for (const w of e.words) if (!isDigits(w) && w.startsWith(t)) return 82 + Math.min(t.length, 8);
+    }
+    if (t.length >= 3) {
+      const c = e.compact; let i = c.indexOf(t), best = 0;
+      while (i !== -1) {
+        if (e.starts.has(i)) { best = 76; break; }
+        best = 60; i = c.indexOf(t, i + 1);
+      }
+      if (best) return best;
+    }
+    if (t.length === 1 && many) {
+      for (const w of e.words) if (!isDigits(w) && w.startsWith(t)) return 24;
+    }
+    if (relaxed && t.length >= 4) {
+      const max = t.length >= 7 ? 2 : 1;
+      for (const c of fuzzy(t, max)) if (e.wset.has(c)) return 46;
+    }
+    return 0;
+  }
+
+  function scoreItem(e, terms, relaxed) {
+    const many = terms.length >= 3;
+    const hasCore = terms.some(t => !POS[t]);
+    let sum = 0, missingPos = false;
+    const idx = [];
+    for (const t of terms) {
+      const s = tokScore(e, t, relaxed, many);
+      if (POS[t] && hasCore) {
+        if (s > 0) { sum += s; idx.push(e.words.indexOf(t)); continue; }
+        if (tokScore(e, POS[t], false, false) > 0) return -1; // «جلو» خواسته شده ولی کالا «عقب» است
+        missingPos = true; continue;
+      }
+      if (!s) return -1;
+      sum += s;
+      idx.push(e.words.indexOf(t));
+    }
+    if (missingPos) sum -= 35;
+    // ترتیب: اگر همان ترتیب نوشته‌شده باشد کمی بالاتر می‌آید؛ جابه‌جا هم نمایش داده می‌شود
+    if (idx.length > 1 && idx.every(k => k >= 0)) {
+      let inc = true, adj = true;
+      for (let i = 1; i < idx.length; i++) { if (idx[i] <= idx[i - 1]) inc = false; if (idx[i] !== idx[i - 1] + 1) adj = false; }
+      if (inc) sum += 25;
+      if (adj) sum += 25;
+    }
+    const full = terms.join(" ");
+    if (e.nameN.startsWith(terms[0])) sum += 45;
+    if (e.nameN === full) sum += 500; else if (e.nameN.includes(full)) sum += 90;
+    if (isDigits(full)) {
+      if (e.code === full) sum += 1200; else if (e.code.startsWith(full)) sum += 300; else if (e.code.includes(full)) sum += 150;
+    }
+    const extra = e.n - terms.length;
+    if (extra > 0) sum -= Math.min(25, extra * 1.2);
+    return sum > 0 ? sum : 1;
+  }
+
+  function run(vs, relaxed) {
+    const out = [];
+    for (const e of items) {
+      let best = -1;
+      for (const v of vs) { const s = scoreItem(e, v, relaxed); if (s > best) best = s; }
+      if (best > 0) out.push({e, s: best});
+    }
+    return out;
+  }
+  const byScore = (a, b) => b.s - a.s || a.e.ref.index - b.e.ref.index;
+
+  function search(raw) {
+    const vs = variants(raw);
+    if (!vs.length) return {list: []};
+    const strict = run(vs, false).sort(byScore);
+    let list = strict;
+    if (strict.length < 3) {
+      // نتیجهٔ کم یا هیچ: غلط تایپی و عدد ناقص هم پذیرفته می‌شود (بعد از نتیجه‌های دقیق)
+      const seen = new Set(strict.map(x => x.e.ref.index));
+      const loose = run(vs, true).filter(x => !seen.has(x.e.ref.index)).sort(byScore);
+      list = strict.concat(loose);
+    }
+    return {list: list.map(x => x.e.ref)};
+  }
+
+  // وقتی نتیجهٔ کامل نیست: نزدیک‌ترین کالاها (حداقل نیمی از واژه‌ها)
+  function partial(raw) {
+    const vs = variants(raw);
+    if (!vs.length) return [];
+    const out = [];
+    for (const e of items) {
+      let bestRatio = 0, bestSum = 0, bestM = 0;
+      for (const v of vs) {
+        let m = 0, s = 0;
+        for (const t of v) { const x = tokScore(e, t, true, v.length >= 3); if (x > 0) { m++; s += x; } }
+        const ratio = m / v.length;
+        if (ratio > bestRatio || (ratio === bestRatio && s > bestSum)) { bestRatio = ratio; bestSum = s; bestM = m; }
+      }
+      if (bestM < 2 || bestRatio < 0.5) continue;
+      out.push({e, s: bestRatio * 1000 + bestSum / 10 - Math.min(10, Math.max(0, e.n - bestM) * 0.8)});
+    }
+    return out.sort(byScore).slice(0, 6).map(x => x.e.ref);
+  }
+
+  return {search, partial, variants};
+})();
+
 // تطبیق واژه‌های چسبیده با نام کالا، حتی اگر ترتیب واژه‌ها در جست‌وجو فرق کند.
 // نمونه: «سرپلوس19خارپراید» با «سر پلوس پراید 19 خار» یکی در نظر گرفته می‌شود.
 function compactWordsMatch(queryCompact, normalizedName) {
@@ -752,90 +986,14 @@ let lastQuery = null;
 const loadMoreButton = document.getElementById("loadMore");
 function render(resetLimit = true) {
   const query = normalizeText(q.value);
-  if (resetLimit || query !== lastQuery) visibleLimit = 120;
+  if (resetLimit || query !== lastQuery) visibleLimit = query ? 400 : 120;
   lastQuery = query;
   const terms = query ? query.split(" ").filter(Boolean) : [];
   let filtered;
   if (!terms.length) {
     filtered = indexedProducts;
   } else {
-    // جست‌وجوی هوشمند: هر بخش از عبارت می‌تواند ابتدای یک واژه باشد؛
-    // غلط تایپی کوچک و نوشتن ناقص چند واژه نیز امتیاز می‌گیرد.
-    function wordDistanceAtMostOne(a, b) {
-      if (Math.abs(a.length - b.length) > 1) return false;
-      let i = 0, j = 0, edits = 0;
-      while (i < a.length && j < b.length) {
-        if (a[i] === b[j]) { i++; j++; continue; }
-        if (++edits > 1) return false;
-        if (a.length > b.length) i++;
-        else if (b.length > a.length) j++;
-        else { i++; j++; }
-      }
-      return edits + ((i < a.length || j < b.length) ? 1 : 0) <= 1;
-    }
-    function queryTokenMatch(token, word, allowOneLetter) {
-      if (word === token) return 100;
-      if (word.startsWith(token)) return 82 + Math.min(token.length, 8);
-      if (token.length >= 3 && word.includes(token)) return 65 + Math.min(token.length, 8);
-      // اصلاح چند شکل رایج تایپی در ابتدای کلمه، مانند «شیل» به‌جای «شلنگ»
-      const shortAliases = {"شیل":"شل", "شیلن":"شل", "بلبرن":"بلبرینگ", "گیریب":"گیربکس"};
-      const alias = shortAliases[token];
-      if (alias && word.startsWith(alias)) return 78;
-      // حرف تنها فقط در عبارت‌های چندبخشی پذیرفته می‌شود تا نتیجه‌های بی‌ربط زیاد نشوند.
-      if (allowOneLetter && token.length === 1 && word.startsWith(token)) return 24;
-      if (token.length >= 4 && word.length >= 4 && wordDistanceAtMostOne(token, word)) return 48;
-      if (token.length === 3 && word.length >= 4 && wordDistanceAtMostOne(token, word.slice(0, 3))) return 42;
-      return 0;
-    }
-    filtered = [];
-    const positionTerms = ["جلو", "عقب"];
-    const wantedPositions = terms.filter(t => positionTerms.includes(t));
-    const coreTerms = terms.filter(t => !positionTerms.includes(t));
-    const compactQuery = normalizeText(q.value, true).replace(/\s+/g, "");
-    for (const item of indexedProducts) {
-      // اگر عبارت با حذف فاصله دقیقاً در نام/کد کالا وجود داشته باشد،
-      // تفاوت چسبیده‌نویسی و فاصله‌گذاری نباید مانع نمایش کالا شود.
-      if ((compactQuery.length >= 4 && item.compact.includes(compactQuery)) ||
-          compactWordsMatch(compactQuery, item.name)) {
-        filtered.push({item, score: 700 + (item.compact === compactQuery ? 250 : 0)});
-        continue;
-      }
-      const words = [...new Set(item.haystack.split(" ").filter(Boolean))];
-      let score = 0, matched = 0, matchedCore = 0, missingPosition = false;
-      for (const term of terms) {
-        let best = 0;
-        for (const word of words) {
-          const value = queryTokenMatch(term, word, terms.length >= 3);
-          if (value > best) best = value;
-          if (best >= 100) break;
-        }
-        if (!best) {
-          // اگر «جلو/عقب» در نام کالا درج نشده، نوع قطعه و خودرو کافی است.
-          if (positionTerms.includes(term)) { missingPosition = true; continue; }
-          break;
-        }
-        matched++;
-        if (!positionTerms.includes(term)) matchedCore++;
-        score += best;
-      }
-      if (matchedCore !== coreTerms.length) continue;
-      if (matched !== terms.length && !(missingPosition && wantedPositions.length)) continue;
-      const hasOppositePosition = wantedPositions.some(pos =>
-        item.name.includes(pos === "جلو" ? "عقب" : "جلو")
-      );
-      if (wantedPositions.length && hasOppositePosition) continue;
-      if (missingPosition) score -= 35;
-      // رتبه‌بندی: تطبیق دقیق و کد خودرو/قطعه در اولویت قرار می‌گیرند.
-      if (item.haystack.includes(query)) score += 180;
-      if (item.name === query) score += 500;
-      if (item.code === query) score += 1200;
-      if (item.code.includes(query)) score += 300;
-      if (item.name.startsWith(query)) score += 220;
-      if (coreTerms.length && coreTerms.every(t => item.name.includes(t))) score += 60;
-      filtered.push({item, score});
-    }
-    filtered.sort((a,b) => b.score - a.score || a.item.index - b.item.index);
-    filtered = filtered.map(x => x.item);
+    filtered = SmartSearch.search(q.value).list;
   }
 
   const shown = filtered.slice(0, visibleLimit);
@@ -860,7 +1018,7 @@ function render(resetLimit = true) {
   count.textContent = `${shown.length.toLocaleString("fa-IR")} کالا نمایش داده شده از ${filtered.length.toLocaleString("fa-IR")} نتیجه (${products.length.toLocaleString("fa-IR")} کالا در کاتالوگ)`;
   empty.style.display = filtered.length ? "none" : "block";
   if (!filtered.length && terms.length >= 2) {
-    const suggestions = findSearchSuggestions(terms);
+    const suggestions = SmartSearch.partial(q.value);
     searchSuggestions.innerHTML = suggestions.length
       ? `<div class="suggest-title">منظورتان این کالا بود؟</div><div class="suggest-list">${suggestions.map(item => `<button type="button" class="suggest-item" data-suggest-code="${escapeHtml(item.p.code)}">${escapeHtml(item.p.name)}</button>`).join("")}</div>`
       : "";
@@ -1350,26 +1508,7 @@ render(true);
  function add(p){const old=lines.find(x=>x.code===String(p.code));if(old){old.qty++;}else{const priceType=defaultPriceType(p.code);lines.push({code:String(p.code),name:p.name,unit:p.unit||'عدد',qty:1,priceType,price:defaultPrice(p.code,priceType)});} $('invSearch').value='';$('invResults').innerHTML='';render()}
  function stockInfo(code){const st=window.QP_STOCK;if(!st)return {text:'موجودی فعلی: نامشخص',cls:'unknown'};const v=st[String(code)];if(v===undefined||v===null)return {text:'موجودی فعلی: ثبت نشده',cls:'unknown'};const n=Number(v);if(!Number.isFinite(n))return {text:'موجودی فعلی: نامشخص',cls:'unknown'};if(n<=0)return {text:'موجودی فعلی: ناموجود',cls:'zero'};return {text:'موجودی فعلی: '+fa(n)+' '+(products.find(p=>String(p.code)===String(code))?.unit||'عدد'),cls:n<=3?'low':''};}
  // جست‌وجوی فاکتور دقیقاً از نرمال‌سازی و منطق رتبه‌بندی جست‌وجوی اصلی سایت استفاده می‌کند.
- function findInvoiceProducts(raw){
-  const query=normalizeText(raw);
-  const terms=query?query.split(' ').filter(Boolean):[];
-  if(!terms.length)return [];
-  function wordDistanceAtMostOne(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0,j=0,edits=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++edits>1)return false;if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++}}return edits+((i<a.length||j<b.length)?1:0)<=1}
-  function queryTokenMatch(token,word,allowOneLetter){if(word===token)return 100;if(word.startsWith(token))return 82+Math.min(token.length,8);if(token.length>=3&&word.includes(token))return 65+Math.min(token.length,8);const shortAliases={'شیل':'شل','شیلن':'شل','بلبرن':'بلبرینگ','گیریب':'گیربکس'};const alias=shortAliases[token];if(alias&&word.startsWith(alias))return 78;if(allowOneLetter&&token.length===1&&word.startsWith(token))return 24;if(token.length>=4&&word.length>=4&&wordDistanceAtMostOne(token,word))return 48;if(token.length===3&&word.length>=4&&wordDistanceAtMostOne(token,word.slice(0,3)))return 42;return 0}
-  const positionTerms=['جلو','عقب'],wantedPositions=terms.filter(t=>positionTerms.includes(t)),coreTerms=terms.filter(t=>!positionTerms.includes(t));
-  const ranked=[], compactQuery=normalizeText(raw,true).replace(/\s+/g,'');
-  for(const item of indexedProducts){
-   if((compactQuery.length>=4&&item.compact.includes(compactQuery))||compactWordsMatch(compactQuery,item.name)){ranked.push({item,score:700+(item.compact===compactQuery?250:0)});continue}
-   const words=[...new Set(item.haystack.split(' ').filter(Boolean))];let score=0,matched=0,matchedCore=0,missingPosition=false;
-   for(const term of terms){let best=0;for(const word of words){const value=queryTokenMatch(term,word,terms.length>=3);if(value>best)best=value;if(best>=100)break}if(!best){if(positionTerms.includes(term)){missingPosition=true;continue}break}matched++;if(!positionTerms.includes(term))matchedCore++;score+=best}
-   if(matchedCore!==coreTerms.length)continue;if(matched!==terms.length&&!(missingPosition&&wantedPositions.length))continue;
-   const opposite=wantedPositions.some(pos=>item.name.includes(pos==='جلو'?'عقب':'جلو'));if(wantedPositions.length&&opposite)continue;if(missingPosition)score-=35;
-   if(item.haystack.includes(query))score+=180;if(item.name===query)score+=500;if(item.code===query)score+=1200;if(item.code.includes(query))score+=300;if(item.name.startsWith(query))score+=220;if(coreTerms.length&&coreTerms.every(t=>item.name.includes(t)))score+=60;
-   ranked.push({item,score});
-  }
-  ranked.sort((a,b)=>b.score-a.score||a.item.index-b.item.index);
-  return ranked.slice(0,24).map(x=>x.item.p);
- }
+ function findInvoiceProducts(raw){return SmartSearch.search(raw).list.slice(0,24).map(x=>x.p)}
  $('invSearch').addEventListener('input',()=>{const raw=$('invSearch').value.trim(),box=$('invResults');if(raw.length<1){box.innerHTML='';return}if(raw.length<2&&!/\d/.test(raw)){box.innerHTML='';return}const found=findInvoiceProducts(raw);box.innerHTML=found.map((p,i)=>`<button type="button" class="inv-result" data-idx="${i}"><span>${esc(p.name)}</span><small>کد: ${esc(p.code)} · واحد: ${esc(p.unit||'عدد')} · ${esc(stockInfo(p.code).text)}</small></button>`).join('')||'<small>کالایی پیدا نشد. عبارت دیگری را امتحان کنید.</small>';box.querySelectorAll('button').forEach((b,i)=>b.addEventListener('click',()=>add(found[i])))});
  function render(){const body=$('invRows');if(!lines.length)body.innerHTML='<tr><td colspan="8">هنوز کالایی اضافه نشده است.</td></tr>';else body.innerHTML=lines.map((x,i)=>{const opts=priceOptions(x.code);const selected=opts.some(o=>o.key===x.priceType)?x.priceType:(opts[0]?.key||'manual');const selector=opts.length?`<select data-i="${i}" data-k="priceType" aria-label="انتخاب نوع قیمت" ${opts.length<2?'disabled':''}>${opts.map(o=>`<option value="${o.key}" ${o.key===selected?'selected':''}>${esc(o.label)} - ${fa(o.price)}</option>`).join('')}</select>`:'';const st=stockInfo(x.code);return `<tr class="inv-row"><td>${fa(i+1)}</td><td>${esc(x.name)}</td><td>کد کالا: ${esc(x.code)}</td><td><div class="inv-qty"><button type="button" data-step="-1" data-i="${i}" aria-label="کم کردن تعداد">−</button><input type="number" min="0.001" step="any" value="${x.qty}" data-i="${i}" data-k="qty" aria-label="تعداد"><button type="button" data-step="1" data-i="${i}" aria-label="زیاد کردن تعداد">+</button></div></td><td>${esc(x.unit)}</td><td>${selector}<input type="number" min="0" step="1" value="${x.price}" data-i="${i}" data-k="price" aria-label="قیمت واحد"></td><td>${fa(x.qty*x.price)} ریال</td><td><button type="button" class="inv-del" data-del="${i}">حذف</button></td><td class="inv-stock ${st.cls}">${st.text}</td></tr>`}).join('');
  body.querySelectorAll('input').forEach(inp=>inp.addEventListener('change',()=>{const x=lines[Number(inp.dataset.i)];x[inp.dataset.k]=Math.max(inp.dataset.k==='qty'?0.001:0,Number(inp.value)||0);render()}));body.querySelectorAll('[data-step]').forEach(btn=>btn.addEventListener('click',()=>{const x=lines[Number(btn.dataset.i)];x.qty=Math.max(0.001,Math.round((x.qty+Number(btn.dataset.step))*1000)/1000);render()}));body.querySelectorAll('select[data-k="priceType"]').forEach(sel=>sel.addEventListener('change',()=>{const x=lines[Number(sel.dataset.i)];x.priceType=sel.value;x.price=defaultPrice(x.code,sel.value);render()}));body.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{lines.splice(Number(b.dataset.del),1);render()}));
