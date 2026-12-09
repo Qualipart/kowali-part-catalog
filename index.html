@@ -689,7 +689,9 @@ const q = document.getElementById("q"), rows = document.getElementById("rows"), 
 // نرمال‌سازی نام و کد فقط یک بار انجام می‌شود تا جست‌وجوی زنده سبک‌تر باشد.
 const indexedProducts = products.map((p, index) => ({
   p, index, code: normalizeText(p.code), name: normalizeText(p.name),
-  unit: normalizeText(p.unit), haystack: normalizeText([p.code, p.name, p.unit].join(" "))
+  unit: normalizeText(p.unit), haystack: normalizeText([p.code, p.name, p.unit].join(" ")),
+  // نسخهٔ بدون فاصله برای یکسان‌سازی «دوسر پیچ» و «دو سر پیچ»
+  compact: normalizeText([p.code, p.name, p.unit].join(" ")).replace(/\\s+/g, "")
 }));
 // پیشنهاد نزدیک‌ترین کالاها وقتی جست‌وجوی دقیق نتیجه‌ای نداشته باشد.
 function tokenClose(a, b) {
@@ -775,7 +777,14 @@ function render(resetLimit = true) {
     const positionTerms = ["جلو", "عقب"];
     const wantedPositions = terms.filter(t => positionTerms.includes(t));
     const coreTerms = terms.filter(t => !positionTerms.includes(t));
+    const compactQuery = query.replace(/\\s+/g, "");
     for (const item of indexedProducts) {
+      // اگر عبارت با حذف فاصله دقیقاً در نام/کد کالا وجود داشته باشد،
+      // تفاوت چسبیده‌نویسی و فاصله‌گذاری نباید مانع نمایش کالا شود.
+      if (compactQuery.length >= 4 && item.compact.includes(compactQuery)) {
+        filtered.push({item, score: 650 + (item.compact === compactQuery ? 250 : 0)});
+        continue;
+      }
       const words = [...new Set(item.haystack.split(" ").filter(Boolean))];
       let score = 0, matched = 0, matchedCore = 0, missingPosition = false;
       for (const term of terms) {
@@ -1333,8 +1342,10 @@ render(true);
   function wordDistanceAtMostOne(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0,j=0,edits=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++edits>1)return false;if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++}}return edits+((i<a.length||j<b.length)?1:0)<=1}
   function queryTokenMatch(token,word,allowOneLetter){if(word===token)return 100;if(word.startsWith(token))return 82+Math.min(token.length,8);if(token.length>=3&&word.includes(token))return 65+Math.min(token.length,8);const shortAliases={'شیل':'شل','شیلن':'شل','بلبرن':'بلبرینگ','گیریب':'گیربکس'};const alias=shortAliases[token];if(alias&&word.startsWith(alias))return 78;if(allowOneLetter&&token.length===1&&word.startsWith(token))return 24;if(token.length>=4&&word.length>=4&&wordDistanceAtMostOne(token,word))return 48;if(token.length===3&&word.length>=4&&wordDistanceAtMostOne(token,word.slice(0,3)))return 42;return 0}
   const positionTerms=['جلو','عقب'],wantedPositions=terms.filter(t=>positionTerms.includes(t)),coreTerms=terms.filter(t=>!positionTerms.includes(t));
-  const ranked=[];
-  for(const item of indexedProducts){const words=[...new Set(item.haystack.split(' ').filter(Boolean))];let score=0,matched=0,matchedCore=0,missingPosition=false;
+  const ranked=[], compactQuery=query.replace(/\\s+/g,'');
+  for(const item of indexedProducts){
+   if(compactQuery.length>=4&&item.compact.includes(compactQuery)){ranked.push({item,score:650+(item.compact===compactQuery?250:0)});continue}
+   const words=[...new Set(item.haystack.split(' ').filter(Boolean))];let score=0,matched=0,matchedCore=0,missingPosition=false;
    for(const term of terms){let best=0;for(const word of words){const value=queryTokenMatch(term,word,terms.length>=3);if(value>best)best=value;if(best>=100)break}if(!best){if(positionTerms.includes(term)){missingPosition=true;continue}break}matched++;if(!positionTerms.includes(term))matchedCore++;score+=best}
    if(matchedCore!==coreTerms.length)continue;if(matched!==terms.length&&!(missingPosition&&wantedPositions.length))continue;
    const opposite=wantedPositions.some(pos=>item.name.includes(pos==='جلو'?'عقب':'جلو'));if(wantedPositions.length&&opposite)continue;if(missingPosition)score-=35;
