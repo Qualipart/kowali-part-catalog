@@ -693,6 +693,20 @@ const indexedProducts = products.map((p, index) => ({
   // نسخهٔ بدون فاصله برای یکسان‌سازی «دوسر پیچ» و «دو سر پیچ»
   compact: normalizeText([p.code, p.name, p.unit].join(" "), true).replace(/\s+/g, "")
 }));
+// تطبیق واژه‌های چسبیده با نام کالا، حتی اگر ترتیب واژه‌ها در جست‌وجو فرق کند.
+// نمونه: «سرپلوس19خارپراید» با «سر پلوس پراید 19 خار» یکی در نظر گرفته می‌شود.
+function compactWordsMatch(queryCompact, normalizedName) {
+  if (!queryCompact || queryCompact.length < 5) return false;
+  let remaining = queryCompact;
+  const words = [...new Set(String(normalizedName || "").split(" ").filter(Boolean))]
+    .sort((a, b) => b.length - a.length);
+  for (const word of words) {
+    const at = remaining.indexOf(word);
+    if (at !== -1) remaining = remaining.slice(0, at) + remaining.slice(at + word.length);
+    if (!remaining) return true;
+  }
+  return false;
+}
 // پیشنهاد نزدیک‌ترین کالاها وقتی جست‌وجوی دقیق نتیجه‌ای نداشته باشد.
 function tokenClose(a, b) {
   if (a === b || a.includes(b) || b.includes(a)) return true;
@@ -781,8 +795,9 @@ function render(resetLimit = true) {
     for (const item of indexedProducts) {
       // اگر عبارت با حذف فاصله دقیقاً در نام/کد کالا وجود داشته باشد،
       // تفاوت چسبیده‌نویسی و فاصله‌گذاری نباید مانع نمایش کالا شود.
-      if (compactQuery.length >= 4 && item.compact.includes(compactQuery)) {
-        filtered.push({item, score: 650 + (item.compact === compactQuery ? 250 : 0)});
+      if ((compactQuery.length >= 4 && item.compact.includes(compactQuery)) ||
+          compactWordsMatch(compactQuery, item.name)) {
+        filtered.push({item, score: 700 + (item.compact === compactQuery ? 250 : 0)});
         continue;
       }
       const words = [...new Set(item.haystack.split(" ").filter(Boolean))];
@@ -1344,7 +1359,7 @@ render(true);
   const positionTerms=['جلو','عقب'],wantedPositions=terms.filter(t=>positionTerms.includes(t)),coreTerms=terms.filter(t=>!positionTerms.includes(t));
   const ranked=[], compactQuery=normalizeText(raw,true).replace(/\s+/g,'');
   for(const item of indexedProducts){
-   if(compactQuery.length>=4&&item.compact.includes(compactQuery)){ranked.push({item,score:650+(item.compact===compactQuery?250:0)});continue}
+   if((compactQuery.length>=4&&item.compact.includes(compactQuery))||compactWordsMatch(compactQuery,item.name)){ranked.push({item,score:700+(item.compact===compactQuery?250:0)});continue}
    const words=[...new Set(item.haystack.split(' ').filter(Boolean))];let score=0,matched=0,matchedCore=0,missingPosition=false;
    for(const term of terms){let best=0;for(const word of words){const value=queryTokenMatch(term,word,terms.length>=3);if(value>best)best=value;if(best>=100)break}if(!best){if(positionTerms.includes(term)){missingPosition=true;continue}break}matched++;if(!positionTerms.includes(term))matchedCore++;score+=best}
    if(matchedCore!==coreTerms.length)continue;if(matched!==terms.length&&!(missingPosition&&wantedPositions.length))continue;
