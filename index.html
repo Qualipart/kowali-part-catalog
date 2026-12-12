@@ -252,7 +252,7 @@ input:focus-visible{outline:0}
 .ord{margin-top:8px}
 .ord-add{border:1px solid #b9cbd2;background:#fff;color:#123a4a;border-radius:99px;padding:5px 13px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s}
 .ord-add:hover{background:#eef5f7;border-color:#7fa3b2}
-.ord-step{display:inline-flex;align-items:center;gap:0;border-radius:99px;background:var(--navy2);color:#fff;overflow:hidden}
+.ord-step{display:inline-flex;align-items:center;gap:0;border-radius:99px;background:var(--navy2);color:#fff;overflow:hidden;direction:ltr}
 .ord-step button{border:0;background:transparent;color:#fff;width:34px;height:30px;font-size:18px;line-height:1;cursor:pointer}
 .ord-step button:hover{background:#ffffff1f}
 .ord-step b{min-width:26px;text-align:center;font-size:13px}
@@ -1082,8 +1082,9 @@ function renderCart() {
       <button type="button" class="ci-del" data-cact="del" data-code="${escapeHtml(code)}" aria-label="حذف">×</button></div>`;
   }).join("");
 }
-function openCart() { renderCart(); if (!cart.size) return; cartModal.classList.add("open"); document.body.style.overflow = "hidden"; }
-function closeCart() { cartModal.classList.remove("open"); document.body.style.overflow = ""; }
+function openCart() { renderCart(); if (!cart.size) return; cartModal.classList.add("open"); document.body.style.overflow = "hidden"; if(window.QPModalHistory) QPModalHistory.open(cartModal, closeCartVisual); }
+function closeCartVisual() { cartModal.classList.remove("open"); document.body.style.overflow = ""; }
+function closeCart() { if(window.QPModalHistory) QPModalHistory.close(cartModal, closeCartVisual); else closeCartVisual(); }
 cartList.addEventListener("click", e => {
   const b = e.target.closest("button[data-cact]"); if (!b) return;
   const code = b.dataset.code, cur = cart.get(code) || 0;
@@ -1367,7 +1368,7 @@ document.getElementById("clear").addEventListener("click", () => { clearTimeout(
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => { clearTimeout(inputTimer); q.value = b.dataset.q || ""; render(true); q.focus(); }));
 render(true);
 </script><script>
-(function(){const modal=document.getElementById('priceListsModal');const open=document.getElementById('openPriceLists');const close=document.getElementById('closePriceLists');if(!modal||!open||!close)return;function show(){modal.classList.add('open');document.body.style.overflow='hidden';close.focus()}function hide(){modal.classList.remove('open');document.body.style.overflow='';open.focus()}open.addEventListener('click',show);close.addEventListener('click',hide);modal.addEventListener('click',e=>{if(e.target===modal)hide()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))hide()})})();
+(function(){const modal=document.getElementById('priceListsModal');const open=document.getElementById('openPriceLists');const close=document.getElementById('closePriceLists');if(!modal||!open||!close)return;function hideVisual(){modal.classList.remove('open');document.body.style.overflow='';open.focus()}function show(){modal.classList.add('open');document.body.style.overflow='hidden';if(window.QPModalHistory)QPModalHistory.open(modal,hideVisual);close.focus()}function hide(){if(window.QPModalHistory)QPModalHistory.close(modal,hideVisual);else hideVisual()}open.addEventListener('click',show);close.addEventListener('click',hide);modal.addEventListener('click',e=>{if(e.target===modal)hide()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))hide()})})();
 </script>
 <div class="install-toast" id="installToast" role="status"></div>
 <script>
@@ -1497,8 +1498,9 @@ render(true);
  let lines=[];
  const fa=n=>Math.max(0,Number(n)||0).toLocaleString('fa-IR');
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- function open(){if($('admBar').hidden)return;modal.classList.add('open');$('invSearch').focus()}
- function close(){modal.classList.remove('open')}
+ function closeVisual(){modal.classList.remove('open')}
+ function open(){if($('admBar').hidden)return;modal.classList.add('open');if(window.QPModalHistory)QPModalHistory.open(modal,closeVisual);$('invSearch').focus()}
+ function close(){if(window.QPModalHistory)QPModalHistory.close(modal,closeVisual);else closeVisual()}
  $('openInvoice').addEventListener('click',open);$('invClose').addEventListener('click',close);
  modal.addEventListener('click',e=>{if(e.target===modal)close()});
  const priceLabels={single:'تک قیمت',cash:'نقدی',check:'چکی',d6090:'۶۰ روزه',d90120:'۹۰/۱۲۰ روزه'};
@@ -1658,7 +1660,9 @@ render(true);
      document.body.appendChild(printFrame);
      const printDoc=printFrame.contentWindow.document;
      printDoc.open();
-     printDoc.write(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QualiPart-Factor-${invoiceNo}</title><style>@page{size:A5 portrait;margin:5mm}html,body{margin:0;padding:0;background:#fff;color:#111;font-family:Tahoma,Arial,sans-serif}body{direction:rtl}.qp-inv{width:138mm;min-height:198mm;margin:0 auto;box-sizing:border-box;background:#fff;color:#111;font-family:Tahoma,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}.qp-inv *{box-sizing:border-box}@media screen{body{padding:8px;background:#eee}.qp-inv{box-shadow:0 0 8px #999;margin:0 auto}}</style></head><body>${wrap.innerHTML}</body></html>`);
+     printDoc.write(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QualiPart-Factor-${invoiceNo}</title><style>@page{size:A5 portrait;margin:5mm}html,body{margin:0;padding:0;background:#fff;color:#111;font-family:Tahoma,Arial,sans-serif}body{direction:rtl}.qp-inv{width:138mm;min-height:198mm;margin:0 auto;box-sizing:border-box;background:#fff;color:#111;font-family:Tahoma,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}.qp-inv *{box-sizing:border-box}@media screen{body{padding:8px;background:#eee}.qp-inv{box-shadow:0 0 8px #999;margin:0 auto}}</style></head><body>${wrap.innerHTML}
+
+</body></html>`);
      printDoc.close();
      await new Promise(resolve=>setTimeout(resolve,500));
      const cleanupPrint=()=>{if(printFrame.parentNode)printFrame.remove();};
@@ -1675,4 +1679,29 @@ render(true);
 })();
 </script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d0bbfc00c9ab403b8b5ba56bc1ffdfa1"}'></script><!-- End Cloudflare Web Analytics -->
+
+<script>
+// دکمه بازگشت گوشی هنگام باز بودن پنجره‌های لیست قیمت/ثبت سفارش، فقط همان پنجره را می‌بندد.
+(function(){
+  const stack=[]; let serial=0;
+  function open(modal,onBack){
+    if(stack.length && stack[stack.length-1].modal===modal) return;
+    const token='qp-modal-'+(++serial);
+    stack.push({modal,onBack,token});
+    const state=Object.assign({},history.state||{},{__qpModal:token});
+    history.pushState(state,'',location.href);
+  }
+  function close(modal,onBack){
+    const top=stack[stack.length-1];
+    if(top && top.modal===modal && history.state && history.state.__qpModal===top.token){history.back();return;}
+    onBack();
+  }
+  window.addEventListener('popstate',function(){
+    const item=stack.pop();
+    if(item && typeof item.onBack==='function') item.onBack();
+  });
+  window.QPModalHistory={open,close};
+})();
+</script>
+
 </body></html>
