@@ -325,7 +325,7 @@ body.has-cart{padding-bottom:84px}
 .inv-table tbody tr.inv-row>td:nth-child(7){grid-column:1;align-self:center;font-size:14px;font-weight:900;color:#174b5b}
 .inv-table tbody tr.inv-row>td:nth-child(7)::before{content:'مبلغ ردیف: ';font-size:11px;color:#73868d;font-weight:600}
 .inv-table tbody tr.inv-row>td:nth-child(8){grid-column:2;justify-self:end;align-self:center}
-.oos-note{display:inline-block;margin-top:6px;padding:5px 10px;border-radius:8px;background:#fff4e5;color:#9a5b08;font-size:12px;font-weight:800}
+.oos-note{display:inline-block;margin-top:7px;padding:7px 11px;border-radius:8px;background:#fff0f0;border:1px solid #f2b8b8;color:#c62828;font-size:12px;font-weight:900;line-height:1.8}
 .inv-qty{display:inline-flex;align-items:center;gap:4px;background:#edf3f5;border:1px solid #d7e2e6;border-radius:10px;padding:3px}
 .inv-qty button{width:30px;height:30px;border:0;border-radius:8px;background:#1b5463;color:white;font-size:19px;font-weight:900;line-height:1;cursor:pointer}
 .inv-qty input{width:58px!important;text-align:center;padding:5px!important;border:0!important;background:transparent!important;font-weight:900}
@@ -719,12 +719,11 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 const q = document.getElementById("q"), rows = document.getElementById("rows"), count = document.getElementById("count"), empty = document.getElementById("empty"), searchSuggestions = document.getElementById("searchSuggestions");
-// نرمال‌سازی نام و کد فقط یک بار انجام می‌شود تا جست‌وجوی زنده سبک‌تر باشد.
-// کالای بدون موجودی فقط وقتی قیمت دارد نمایش داده می‌شود (داده فایل دست نمی‌خورد)
-for (let i = products.length - 1; i >= 0; i--) {
-  const p = products[i];
-  if (p.oos && !Object.values(productPrices[String(p.code)] || {}).some(v => Number(v) > 0)) products.splice(i, 1);
-}
+// موجودی عمومی فقط از stock.json گیت‌هاب خوانده می‌شود؛ پرچم‌های قدیمی داخل index منبع موجودی نیستند.
+let publicStockReady = false;
+let publicStockError = false;
+const hasProductPrice = code => Object.values(productPrices[String(code)] || {}).some(v => Number(v) > 0);
+
 const indexedProducts = products.map((p, index) => ({
   p, index, code: normalizeText(p.code), name: normalizeText(p.name),
   unit: normalizeText(p.unit), haystack: normalizeText([p.code, p.name, p.unit].join(" ")),
@@ -1023,6 +1022,13 @@ let visibleLimit = 120;
 let lastQuery = null;
 const loadMoreButton = document.getElementById("loadMore");
 function render(resetLimit = true) {
+  if (!publicStockReady) {
+    rows.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:28px;color:#71818b">در حال بررسی موجودی کالاها…</td></tr>';
+    count.textContent = 'در حال دریافت موجودی…';
+    empty.style.display = 'none';
+    loadMoreButton.hidden = true;
+    return;
+  }
   const query = normalizeText(q.value);
   if (resetLimit || query !== lastQuery) visibleLimit = query ? 400 : 120;
   lastQuery = query;
@@ -1034,6 +1040,7 @@ function render(resetLimit = true) {
     filtered = SmartSearch.search(q.value).list;
   }
 
+  filtered = filtered.filter(({p}) => !p._hideFromCatalog);
   const shown = filtered.slice(0, visibleLimit);
   rows.innerHTML = shown.map(({p}) => {
     const prices = productPrices[String(p.code)];
@@ -1081,7 +1088,8 @@ try {
 function saveCart() { try { localStorage.setItem("qp_cart", JSON.stringify(Object.fromEntries(cart))); } catch (e) {} }
 const faNum = n => Number(n).toLocaleString("fa-IR");
 function ordCtl(code) {
-  if (byCode.get(code)?.oos) return `<span class="oos-note">این کالا ناموجود است؛ قیمت به‌روز است</span>`;
+  if (!publicStockReady) return `<span class="oos-note">در حال بررسی موجودی…</span>`;
+  if (byCode.get(code)?.oos) return `<span class="oos-note">کالا فعلاً موجود نیست؛ قیمت‌ها به‌روز است</span>`;
   const n = cart.get(code) || 0;
   return n
     ? `<span class="ord-step"><button type="button" data-act="dec" aria-label="یکی کمتر">−</button><input type="text" inputmode="numeric" pattern="[0-9۰-۹٠-٩]*" aria-label="تعداد سفارش" data-qty-input value="${n}"><button type="button" data-act="inc" aria-label="یکی بیشتر">+</button></span>`
@@ -1099,7 +1107,7 @@ function updateCartBar() {
   document.getElementById("cartBarText").textContent = `سفارش شما: ${faNum(items)} کالا (${faNum(qty)} عدد)`;
 }
 function setQty(code, n) {
-  if (byCode.get(code)?.oos) n = 0;
+  if (!publicStockReady || byCode.get(code)?.oos) n = 0;
   if (n <= 0) cart.delete(code); else cart.set(code, Math.floor(Number(n)));
   saveCart(); refreshOrd(code); updateCartBar();
   if (cartModal.classList.contains("open")) renderCart();
@@ -1407,6 +1415,47 @@ loadMoreButton.addEventListener("click", () => { visibleLimit += 120; render(fal
 document.getElementById("clear").addEventListener("click", () => { clearTimeout(inputTimer); q.value = ""; render(true); q.focus(); });
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => { clearTimeout(inputTimer); q.value = b.dataset.q || ""; render(true); q.focus(); }));
 render(true);
+async function loadPublicStock() {
+  const url = 'https://raw.githubusercontent.com/qualipart/kowali-part-catalog/main/stock.json';
+  try {
+    const response = await fetch(url + '?t=' + Date.now(), {cache:'no-store'});
+    if (!response.ok) throw new Error('stock_http_' + response.status);
+    const data = await response.json();
+    const stockMap = {};
+    const list = Array.isArray(data.products) ? data.products : (Array.isArray(data.items) ? data.items : []);
+    list.forEach(item => {
+      if (!item || item.code === undefined || item.code === null) return;
+      const raw = item.quantity !== undefined ? item.quantity : (item.qty !== undefined ? item.qty : item.q);
+      const n = raw === null || raw === '' || raw === undefined ? 0 : Number(raw);
+      stockMap[String(item.code)] = Number.isFinite(n) ? n : 0;
+    });
+    if (!list.length && data.items && !Array.isArray(data.items) && typeof data.items === 'object') {
+      Object.keys(data.items).forEach(code => {
+        const raw = data.items[code];
+        const n = raw === null || raw === '' || raw === undefined ? 0 : Number(raw);
+        stockMap[String(code)] = Number.isFinite(n) ? n : 0;
+      });
+    }
+    products.forEach(p => {
+      const code = String(p.code);
+      const qty = Object.prototype.hasOwnProperty.call(stockMap, code) ? stockMap[code] : 0;
+      p.oos = !(qty > 0);
+      p._hideFromCatalog = p.oos && !hasProductPrice(code);
+    });
+    publicStockError = false;
+  } catch (error) {
+    // Fail closed: if GitHub stock data cannot be read, never offer an order button.
+    publicStockError = true;
+    products.forEach(p => { p.oos = true; p._hideFromCatalog = !hasProductPrice(p.code); });
+    console.error('Could not load stock.json:', error);
+  }
+  for (const [code] of cart) if (!byCode.has(code) || byCode.get(code).oos) cart.delete(code);
+  saveCart(); updateCartBar();
+  publicStockReady = true;
+  render(true);
+}
+loadPublicStock();
+setInterval(loadPublicStock, 60000);
 </script><script>
 (function(){const modal=document.getElementById('priceListsModal');const open=document.getElementById('openPriceLists');const close=document.getElementById('closePriceLists');if(!modal||!open||!close)return;function hideVisual(){modal.classList.remove('open');document.body.style.overflow='';open.focus()}function show(){modal.classList.add('open');document.body.style.overflow='hidden';if(window.QPModalHistory)QPModalHistory.open(modal,hideVisual);close.focus()}function hide(){if(window.QPModalHistory)QPModalHistory.close(modal,hideVisual);else hideVisual()}open.addEventListener('click',show);close.addEventListener('click',hide);modal.addEventListener('click',e=>{if(e.target===modal)hide()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))hide()})})();
 </script>
@@ -1525,15 +1574,10 @@ render(true);
     const response = await fetch(stockUrl + "?t=" + Date.now(), { cache: "no-store" });
     if (!response.ok) throw new Error("stock_file");
     const data = await response.json();
-    if (!data || !Array.isArray(data.products)) throw new Error("ساختار فایل stock.json معتبر نیست.");
     const items = {};
-    data.products.forEach(item => {
-      if (!item || item.code === undefined || item.code === null) return;
-      const raw = item.quantity;
-      if (raw === null || raw === undefined || String(raw).trim() === "") items[String(item.code)] = undefined;
-      else {
-        const quantity = Number(raw);
-        if (Number.isFinite(quantity)) items[String(item.code)] = quantity;
+    (Array.isArray(data.products) ? data.products : []).forEach(item => {
+      if (item && item.code !== undefined && item.code !== null) {
+        items[String(item.code)] = Number(item.quantity) || 0;
       }
     });
     enter({ items, updated: data.updated_at || data.updated || "" });
