@@ -1083,7 +1083,7 @@ const byCode = new Map(products.map(p => [String(p.code), p]));
 const cart = new Map();
 try {
   const saved = JSON.parse(localStorage.getItem("qp_cart") || "{}");
-  for (const k in saved) if (byCode.has(k) && !byCode.get(k).oos && saved[k] > 0) cart.set(k, Math.max(1, Number(saved[k]) || 1));
+  for (const k in saved) if (byCode.has(k) && saved[k] > 0) cart.set(k, Math.max(1, Number(saved[k]) || 1));
 } catch (e) {}
 function saveCart() { try { localStorage.setItem("qp_cart", JSON.stringify(Object.fromEntries(cart))); } catch (e) {} }
 const faNum = n => Number(n).toLocaleString("fa-IR");
@@ -1415,6 +1415,7 @@ loadMoreButton.addEventListener("click", () => { visibleLimit += 120; render(fal
 document.getElementById("clear").addEventListener("click", () => { clearTimeout(inputTimer); q.value = ""; render(true); q.focus(); });
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => { clearTimeout(inputTimer); q.value = b.dataset.q || ""; render(true); q.focus(); }));
 render(true);
+let stockLoadedOnce = false;
 async function loadPublicStock() {
   const url = 'https://raw.githubusercontent.com/qualipart/kowali-part-catalog/main/stock.json';
   try {
@@ -1436,6 +1437,8 @@ async function loadPublicStock() {
         stockMap[String(code)] = Number.isFinite(n) ? n : 0;
       });
     }
+    // پاسخ خالی یا خراب نباید همه کالاها را ناموجود کند
+    if (!Object.keys(stockMap).length) throw new Error('stock_empty');
     products.forEach(p => {
       const code = String(p.code);
       const qty = Object.prototype.hasOwnProperty.call(stockMap, code) ? stockMap[code] : 0;
@@ -1443,16 +1446,19 @@ async function loadPublicStock() {
       p._hideFromCatalog = p.oos && !hasProductPrice(code);
     });
     publicStockError = false;
+    stockLoadedOnce = true;
   } catch (error) {
-    // Fail closed: if GitHub stock data cannot be read, never offer an order button.
-    publicStockError = true;
-    products.forEach(p => { p.oos = true; p._hideFromCatalog = !hasProductPrice(p.code); });
+    // اگر قبلاً موجودی خوانده شده، همان اطلاعات قبلی حفظ می‌شود.
+    if (!stockLoadedOnce) {
+      publicStockError = true;
+      products.forEach(p => { p.oos = true; p._hideFromCatalog = !hasProductPrice(p.code); });
+    }
     console.error('Could not load stock.json:', error);
   }
-  for (const [code] of cart) if (!byCode.has(code) || byCode.get(code).oos) cart.delete(code);
-  saveCart(); updateCartBar();
+  updateCartBar();
   publicStockReady = true;
   render(true);
+  if (cartModal.classList.contains("open")) renderCart();
 }
 loadPublicStock();
 setInterval(loadPublicStock, 60000);
