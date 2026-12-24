@@ -723,7 +723,7 @@ const q = document.getElementById("q"), rows = document.getElementById("rows"), 
 // کالای بدون موجودی فقط وقتی قیمت دارد نمایش داده می‌شود (داده فایل دست نمی‌خورد)
 for (let i = products.length - 1; i >= 0; i--) {
   const p = products[i];
-  if (p.oos && (p.noZero || !Object.values(productPrices[String(p.code)] || {}).some(v => Number(v) > 0))) products.splice(i, 1);
+  if (p.oos && !Object.values(productPrices[String(p.code)] || {}).some(v => Number(v) > 0)) products.splice(i, 1);
 }
 const indexedProducts = products.map((p, index) => ({
   p, index, code: normalizeText(p.code), name: normalizeText(p.name),
@@ -1525,10 +1525,15 @@ render(true);
     const response = await fetch(stockUrl + "?t=" + Date.now(), { cache: "no-store" });
     if (!response.ok) throw new Error("stock_file");
     const data = await response.json();
+    if (!data || !Array.isArray(data.products)) throw new Error("ساختار فایل stock.json معتبر نیست.");
     const items = {};
-    (Array.isArray(data.products) ? data.products : []).forEach(item => {
-      if (item && item.code !== undefined && item.code !== null) {
-        items[String(item.code)] = Number(item.quantity) || 0;
+    data.products.forEach(item => {
+      if (!item || item.code === undefined || item.code === null) return;
+      const raw = item.quantity;
+      if (raw === null || raw === undefined || String(raw).trim() === "") items[String(item.code)] = undefined;
+      else {
+        const quantity = Number(raw);
+        if (Number.isFinite(quantity)) items[String(item.code)] = quantity;
       }
     });
     enter({ items, updated: data.updated_at || data.updated || "" });
