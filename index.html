@@ -1510,10 +1510,28 @@ render(true);
     $("admBar").hidden = true; document.querySelectorAll(".stk").forEach(x => x.remove());
   }
   async function load() {
-    const r = await fetch(api("stock"), { headers: { Authorization: "Bearer " + token } });
-    if (r.status === 401) { leave(); throw new Error("auth"); }
-    const j = await r.json(); if (!j.ok) throw new Error(j.error || "fail");
-    enter(j);
+    // First validate the manager session with the existing Worker.
+    const check = await fetch(api("stock"), {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store"
+    });
+    if (check.status === 401) { leave(); throw new Error("auth"); }
+    const checkData = await check.json();
+    if (!checkData.ok) throw new Error(checkData.error || "manager_session");
+
+    // Stock data is published in the repository; quantities are only rendered
+    // after the manager session has been validated above.
+    const stockUrl = "https://raw.githubusercontent.com/qualipart/kowali-part-catalog/main/stock.json";
+    const response = await fetch(stockUrl + "?t=" + Date.now(), { cache: "no-store" });
+    if (!response.ok) throw new Error("stock_file");
+    const data = await response.json();
+    const items = {};
+    (Array.isArray(data.products) ? data.products : []).forEach(item => {
+      if (item && item.code !== undefined && item.code !== null) {
+        items[String(item.code)] = Number(item.quantity) || 0;
+      }
+    });
+    enter({ items, updated: data.updated_at || data.updated || "" });
   }
   $("admOut").addEventListener("click", leave);
   $("admGo").addEventListener("click", async () => {
