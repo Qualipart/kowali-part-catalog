@@ -1107,7 +1107,7 @@ function updateCartBar() {
   document.getElementById("cartBarText").textContent = `سفارش شما: ${faNum(items)} کالا (${faNum(qty)} عدد)`;
 }
 function setQty(code, n) {
-  if (!publicStockReady || byCode.get(code)?.oos) n = 0;
+  if ((!publicStockReady || byCode.get(code)?.oos) && !cart.has(code)) n = 0;
   if (n <= 0) cart.delete(code); else cart.set(code, Math.floor(Number(n)));
   saveCart(); refreshOrd(code); updateCartBar();
   if (cartModal.classList.contains("open")) renderCart();
@@ -1417,11 +1417,19 @@ document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () =
 render(true);
 let stockLoadedOnce = false;
 async function loadPublicStock() {
-  const url = 'https://raw.githubusercontent.com/qualipart/kowali-part-catalog/main/stock.json';
+  const urls = ['https://raw.githubusercontent.com/qualipart/kowali-part-catalog/main/stock.json', 'stock.json'];
   try {
-    const response = await fetch(url + '?t=' + Date.now(), {cache:'no-store'});
-    if (!response.ok) throw new Error('stock_http_' + response.status);
-    const data = await response.json();
+    let data = null;
+    for (const url of urls) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const response = await fetch(url + '?t=' + Date.now(), {cache:'no-store', signal: ctrl.signal});
+        if (response.ok) data = await response.json();
+      } catch (e) {} finally { clearTimeout(timer); }
+      if (data) break;
+    }
+    if (!data) throw new Error('stock_unreachable');
     const stockMap = {};
     const list = Array.isArray(data.products) ? data.products : (Array.isArray(data.items) ? data.items : []);
     list.forEach(item => {
@@ -1439,29 +1447,40 @@ async function loadPublicStock() {
     }
     // پاسخ خالی یا خراب نباید همه کالاها را ناموجود کند
     if (!Object.keys(stockMap).length) throw new Error('stock_empty');
+    try { localStorage.setItem('qp_last_stock', JSON.stringify(stockMap)); } catch (e) {}
+    applyStock(stockMap);
+    publicStockError = false;
+    stockLoadedOnce = true;
+  } catch (error) {
+    // اگر موجودی خوانده نشد: آخرین موجودی ذخیره‌شده؛ و اگر نبود، هیچ کالایی ناموجود نشود
+    if (!stockLoadedOnce) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('qp_last_stock') || 'null'); } catch (e) {}
+      if (saved) applyStock(saved);
+      else products.forEach(p => { p.oos = false; p._hideFromCatalog = false; });
+    }
+    console.error('Could not load stock.json:', error);
+  }
+  updateCartBar();
+  const firstTime = !publicStockReady;
+  publicStockReady = true;
+  render(firstTime);
+  if (cartModal.classList.contains("open")) renderCart();
+}
+function applyStock(stockMap) {
     products.forEach(p => {
       const code = String(p.code);
       const qty = Object.prototype.hasOwnProperty.call(stockMap, code) ? stockMap[code] : 0;
       p.oos = !(qty > 0);
       p._hideFromCatalog = p.oos && !hasProductPrice(code);
     });
-    publicStockError = false;
-    stockLoadedOnce = true;
-  } catch (error) {
-    // اگر قبلاً موجودی خوانده شده، همان اطلاعات قبلی حفظ می‌شود.
-    if (!stockLoadedOnce) {
-      publicStockError = true;
-      products.forEach(p => { p.oos = true; p._hideFromCatalog = !hasProductPrice(p.code); });
-    }
-    console.error('Could not load stock.json:', error);
-  }
-  updateCartBar();
-  publicStockReady = true;
-  render(true);
-  if (cartModal.classList.contains("open")) renderCart();
 }
 loadPublicStock();
 setInterval(loadPublicStock, 60000);
+// وقتی مشتری دوباره به صفحه برمی‌گردد یا اینترنت وصل می‌شود، موجودی تازه شود
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPublicStock(); });
+window.addEventListener('pageshow', e => { if (e.persisted) loadPublicStock(); });
+window.addEventListener('online', loadPublicStock);
 </script><script>
 (function(){const modal=document.getElementById('priceListsModal');const open=document.getElementById('openPriceLists');const close=document.getElementById('closePriceLists');if(!modal||!open||!close)return;function hideVisual(){modal.classList.remove('open');document.body.style.overflow='';open.focus()}function show(){modal.classList.add('open');document.body.style.overflow='hidden';if(window.QPModalHistory)QPModalHistory.open(modal,hideVisual);close.focus()}function hide(){if(window.QPModalHistory)QPModalHistory.close(modal,hideVisual);else hideVisual()}open.addEventListener('click',show);close.addEventListener('click',hide);modal.addEventListener('click',e=>{if(e.target===modal)hide()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))hide()})})();
 </script>
