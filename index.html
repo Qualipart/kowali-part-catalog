@@ -273,6 +273,20 @@ input:focus-visible{outline:0}
 .cart-bar span{flex:1;text-align:right}
 .cart-bar b{background:var(--gold);color:var(--navy);border-radius:99px;padding:5px 13px;font-size:12px}
 body.has-cart{padding-bottom:84px}
+.in-cart{display:block;color:#1f9d55;font-size:11.5px;font-weight:700;text-align:center}
+.add-note{position:fixed;left:12px;right:12px;bottom:80px;z-index:8001;max-width:520px;margin:auto;background:#1f9d55;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;line-height:1.8;text-align:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s}
+.add-note.show{opacity:1;visibility:visible}
+.cart-bar.bump{animation:bump .45s}
+@keyframes bump{40%{transform:scale(1.06)}}
+@media (prefers-reduced-motion:reduce){.cart-bar.bump{animation:none}}
+.keep-btn{width:100%;margin-top:10px;border:1px dashed #1f9d55;background:transparent;color:#1f9d55;border-radius:12px;padding:11px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.confirm-box{position:fixed;inset:0;z-index:9500;background:#0008;display:grid;place-items:center;padding:16px}
+.confirm-box[hidden]{display:none}
+.confirm-box>div{width:100%;max-width:420px;max-height:85vh;overflow:auto;background:#fff;color:#123a4a;border-radius:16px;padding:16px}
+.confirm-box ul{padding-right:18px;font-size:13px;line-height:2}
+.confirm-box p{font-size:12.5px}
+.confirm-box button{display:block;width:100%;margin-top:8px;border:1px solid #1f9d55;border-radius:12px;padding:12px;font:inherit;font-weight:700;background:#fff;color:#1f9d55;cursor:pointer}
+.confirm-box #confSend{background:#1f9d55;color:#fff}
 .cart-panel{max-width:520px}
 .cart-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .ci-info{flex:1;min-width:0}
@@ -590,10 +604,12 @@ body.has-cart{padding-bottom:84px}
 <footer>کوالی پارت محمدی · QUALI PART<br>مدیریت: 09133320963 · فروش: 09133320962</footer>
 </div>
 <button type="button" id="cartBar" class="cart-bar" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20.5a1 1 0 1 0 0 .01M18 20.5a1 1 0 1 0 0 .01"/></svg><span id="cartBarText"></span><b>مشاهده و ارسال</b></button>
+<div class="add-note" id="addNote" role="status">به سبد اضافه شد ✅ کالاهای دیگر را هم اضافه کنید و آخر کار همه را یک‌جا بفرستید.</div>
 <div class="pl-modal" id="cartModal" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
  <div class="pl-panel cart-panel">
   <div class="pl-head"><h2 id="cartTitle">سفارش شما</h2><button class="pl-close" id="cartClose" type="button" aria-label="بستن">×</button></div>
   <div id="cartList"></div>
+   <button type="button" class="keep-btn" id="keepShopping">+ ادامه‌ی خرید (افزودن کالای دیگر)</button>
   <section class="pay-choice" aria-labelledby="payTitle">
    <strong id="payTitle">نحوه تسویه سفارش (الزامی)</strong>
    <label><input type="radio" name="paymentTerm" value="تسویه نقدی"> <span>تسویه نقدی</span></label>
@@ -607,7 +623,7 @@ body.has-cart{padding-bottom:84px}
    <textarea id="cartNote" rows="2" placeholder="توضیحات (اختیاری)"></textarea>
   </div>
   <div class="cart-send">
-   <button type="button" id="sendDirect" class="cs-main" hidden>ارسال سفارش</button>
+   <button type="button" id="sendDirect" class="cs-main" hidden>ارسال همه‌ی سفارش</button>
    <button type="button" id="sendEitaa" class="cs-main">ارسال در ایتا</button>
    <button type="button" id="sendSms">پیامک</button>
    <button type="button" id="sendShare" hidden>اشتراک‌گذاری (بله، تلگرام و ...)</button>
@@ -616,6 +632,12 @@ body.has-cart{padding-bottom:84px}
   <p class="cart-hint">سفارش برای واحد فروش، شماره <bdi>۰۹۱۳۳۳۲۰۹۶۲</bdi> یا ایتا <bdi dir="ltr">@QUALIIPART</bdi> ارسال می‌شود. نام و شماره همراه برای هماهنگی لازم است. قیمت نهایی و موجودی را همکاران ما تأیید می‌کنند.</p>
   <button type="button" id="cartClear" class="cart-clear">پاک کردن همه</button>
   <div class="cart-toast" id="cartToast" role="status"></div>
+   <div class="confirm-box" id="confirmBox" role="alertdialog" aria-modal="true" aria-labelledby="confTitle" hidden><div>
+    <h3 id="confTitle"></h3><ul id="confList"></ul>
+    <p>اگر کالای دیگری هم می‌خواهید، اول آن را اضافه کنید.</p>
+    <button type="button" id="confSend">ارسال همه‌ی سفارش</button>
+    <button type="button" id="confBack">ادامه‌ی خرید</button>
+   </div></div>
  </div>
 </div>
 <div class="done-modal" id="doneModal" role="dialog" aria-modal="true" aria-labelledby="doneTitle" hidden>
@@ -1113,8 +1135,8 @@ function ordCtl(code) {
   if (byCode.get(code)?.oos) return `<span class="oos-note">کالا فعلاً موجود نیست؛ قیمت‌ها به‌روز است</span>`;
   const n = cart.get(code) || 0;
   return n
-    ? `<span class="ord-step"><button type="button" data-act="dec" aria-label="یکی کمتر">−</button><input type="text" inputmode="numeric" pattern="[0-9۰-۹٠-٩]*" aria-label="تعداد سفارش" data-qty-input value="${n}"><button type="button" data-act="inc" aria-label="یکی بیشتر">+</button></span>`
-    : `<button type="button" class="ord-add" data-act="add">+ افزودن به سفارش</button>`;
+    ? `<span class="in-cart">✓ در سبد</span><span class="ord-step"><button type="button" data-act="dec" aria-label="یکی کمتر">−</button><input type="text" inputmode="numeric" pattern="[0-9۰-۹٠-٩]*" aria-label="تعداد سفارش" data-qty-input value="${n}"><button type="button" data-act="inc" aria-label="یکی بیشتر">+</button></span>`
+    : `<button type="button" class="ord-add" data-act="add">+ افزودن به سبد</button>`;
 }
 function refreshOrd(code) {
   document.querySelectorAll('.ord[data-code="' + CSS.escape(code) + '"]').forEach(el => { el.innerHTML = ordCtl(code); });
@@ -1125,12 +1147,16 @@ function updateCartBar() {
   const { items, qty } = cartTotals();
   document.body.classList.toggle("has-cart", items > 0);
   cartBar.hidden = items === 0;
-  document.getElementById("cartBarText").textContent = `سفارش شما: ${faNum(items)} کالا (${faNum(qty)} عدد)`;
+  document.getElementById("cartBarText").textContent = `🛒 سبد شما: ${faNum(items)} کالا (${faNum(qty)} عدد)`;
 }
+function showAdded() { const el = document.getElementById("addNote"); el.classList.add("show"); clearTimeout(showAdded.t); showAdded.t = setTimeout(() => el.classList.remove("show"), 3500); }
 function setQty(code, n) {
+  const had = cart.has(code);
   if ((!publicStockReady || byCode.get(code)?.oos) && !cart.has(code)) n = 0;
   if (n <= 0) cart.delete(code); else cart.set(code, Math.floor(Number(n)));
   saveCart(); refreshOrd(code); updateCartBar();
+  if (!had && cart.has(code)) showAdded();
+  if (cart.has(code)) { cartBar.classList.remove("bump"); void cartBar.offsetWidth; cartBar.classList.add("bump"); }
   if (cartModal.classList.contains("open")) renderCart();
 }
 function parseQtyInput(v){const d=String(v||'').replace(/[۰-۹]/g,x=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(x)).replace(/[٠-٩]/g,x=>'٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/[^0-9]/g,'');return d?Math.max(0,Number(d)):0;}
@@ -1256,6 +1282,24 @@ document.getElementById("sendCopy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(t); finishOrder("آن را برای واحد فروش در ایتا یا هر پیام‌رسان دیگری بفرستید.", null, null, { title: "متن سفارش کپی شد" }); }
   catch (e) { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); finishOrder("آن را برای واحد فروش در ایتا یا هر پیام‌رسان دیگری بفرستید.", null, null, { title: "متن سفارش کپی شد" }); } catch (_) { say("کپی انجام نشد"); } ta.remove(); }
 });
+const confirmBox = document.getElementById("confirmBox");
+let pendingSend = null, confirmed = false;
+document.querySelector(".cart-send").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || confirmed) return;
+  e.stopPropagation();
+  if (!ready()) return;
+  pendingSend = b;
+  document.getElementById("confTitle").textContent = `${faNum(cart.size)} کالا در سبد شماست`;
+  document.getElementById("confList").innerHTML = [...cart].map(([c, n]) => `<li>${escapeHtml(byCode.get(c).name)}: ${faNum(n)} عدد</li>`).join("");
+  document.getElementById("confSend").textContent = b.id === "sendCopy" ? "کپی متن همه‌ی سفارش" : "ارسال همه‌ی سفارش";
+  confirmBox.hidden = false;
+}, true);
+document.getElementById("confSend").addEventListener("click", () => { confirmBox.hidden = true; confirmed = true; try { pendingSend.click(); } finally { confirmed = false; } });
+function keepShopping() { confirmBox.hidden = true; closeCart(); }
+document.getElementById("confBack").addEventListener("click", keepShopping);
+document.getElementById("keepShopping").addEventListener("click", keepShopping);
+cartBar.addEventListener("click", () => { confirmBox.hidden = true; });
 const directBtn = document.getElementById("sendDirect"), eitaaBtn = document.getElementById("sendEitaa");
 if (ORDER_API) {
   directBtn.hidden = false;
