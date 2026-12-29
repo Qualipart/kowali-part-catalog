@@ -263,8 +263,6 @@ input:focus-visible{outline:0}
 .cart-bar b{background:var(--gold);color:var(--navy);border-radius:99px;padding:5px 13px;font-size:12px}
 body.has-cart{padding-bottom:84px}
 .in-cart{display:block;color:#1f9d55;font-size:11.5px;font-weight:700;text-align:center}
-.add-note{position:fixed;left:12px;right:12px;bottom:80px;z-index:8001;max-width:520px;margin:auto;background:#1f9d55;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;line-height:1.8;text-align:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s}
-.add-note.show{opacity:1;visibility:visible}
 .cart-bar.bump{animation:bump .45s}
 @keyframes bump{40%{transform:scale(1.06)}}
 @media (prefers-reduced-motion:reduce){.cart-bar.bump{animation:none}}
@@ -588,7 +586,6 @@ body.has-cart{padding-bottom:84px}
 <footer>کوالی پارت محمدی · QUALI PART<br>مدیریت: 09133320963 · فروش: 09133320962</footer>
 </div>
 <button type="button" id="cartBar" class="cart-bar" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20.5a1 1 0 1 0 0 .01M18 20.5a1 1 0 1 0 0 .01"/></svg><span id="cartBarText"></span><b>مشاهده و ارسال</b></button>
-<div class="add-note" id="addNote" role="status">به سبد اضافه شد ✅ کالاهای دیگر را هم اضافه کنید و آخر کار همه را یک‌جا بفرستید.</div>
 <div class="pl-modal" id="cartModal" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
  <div class="pl-panel cart-panel">
   <div class="pl-head"><h2 id="cartTitle">سفارش شما</h2><button class="pl-close" id="cartClose" type="button" aria-label="بستن">×</button></div>
@@ -1138,13 +1135,10 @@ function updateCartBar() {
   cartBar.hidden = items === 0;
   document.getElementById("cartBarText").textContent = `🛒 سبد شما: ${faNum(items)} کالا (${faNum(qty)} عدد)`;
 }
-function showAdded() { const el = document.getElementById("addNote"); el.classList.add("show"); clearTimeout(showAdded.t); showAdded.t = setTimeout(() => el.classList.remove("show"), 3500); }
 function setQty(code, n) {
-  const had = cart.has(code);
   if ((!publicStockReady || byCode.get(code)?.oos) && !cart.has(code)) n = 0;
   if (n <= 0) cart.delete(code); else cart.set(code, Math.floor(Number(n)));
   saveCart(); refreshOrd(code); updateCartBar();
-  if (!had && cart.has(code)) showAdded();
   if (cart.has(code)) { cartBar.classList.remove("bump"); void cartBar.offsetWidth; cartBar.classList.add("bump"); }
   if (cartModal.classList.contains("open")) renderCart();
 }
