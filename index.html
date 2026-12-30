@@ -294,6 +294,9 @@ body.has-cart{padding-bottom:84px}
 .cart-toast.show{display:block}
 
 /* فاکتور مدیر */
+.inv-panel .inv-search{position:sticky;top:-12px;z-index:3;background:#fff;padding:8px 0;margin:4px 0}
+.inv-panel .inv-results{max-height:32vh}
+.inv-panel .inv-row{scroll-margin-top:90px}
 #openInvoice{background:#f5e7c5!important;color:#173746!important;border:1px solid #d4b36d!important}
 .inv-modal{position:fixed;inset:0;z-index:10020;background:#071b25b8;display:none;align-items:center;justify-content:center;padding:12px}
 .inv-modal.open{display:flex}.inv-panel{background:#fff;width:min(100%,980px);max-height:94vh;overflow:auto;border-radius:16px;padding:18px;color:#172f3b;direction:rtl}
@@ -597,6 +600,7 @@ body.has-cart{padding-bottom:84px}
    <label><input type="radio" name="paymentTerm" value="تسویه ۶۰ و ۹۰ روزه"> <span>تسویه ۶۰ و ۹۰ روزه</span></label>
    <label><input type="radio" name="paymentTerm" value="تسویه ۹۰ و ۱۲۰ روزه"> <span>تسویه ۹۰ و ۱۲۰ روزه</span></label>
   </section>
+  <div id="cartSum" aria-live="polite" style="margin:10px 0;padding:12px;border-radius:10px;background:#fdf6e3;border:1px solid #d4b36d;color:#173746;font-weight:800;text-align:center"></div>
   <div class="cart-form">
    <input id="cartName" type="text" placeholder="نام و نام خانوادگی (الزامی)" autocomplete="name" aria-required="true">
    <input id="cartPhone" type="tel" inputmode="numeric" placeholder="شماره همراه، مثلاً ۰۹۱۲۳۴۵۶۷۸۹ (الزامی)" autocomplete="tel" maxlength="16" aria-required="true">
@@ -1129,7 +1133,16 @@ function refreshOrd(code) {
 }
 function cartTotals() { let items = 0, qty = 0; cart.forEach(v => { items++; qty += v; }); return { items, qty }; }
 const cartBar = document.getElementById("cartBar");
+function updateCartSum() {
+  const box = document.getElementById("cartSum"); if (!box) return;
+  if (!selectedPayment()) { box.textContent = "برای دیدن جمع کل، نحوه تسویه را انتخاب کنید."; return; }
+  let total = 0, noPrice = 0;
+  cart.forEach((n, code) => { const pr = orderPrice(code).price; if (pr > 0) total += pr * n; else noPrice++; });
+  box.textContent = "جمع کل (حدودی): " + total.toLocaleString("fa-IR") + " ریال" + (noPrice ? " — " + noPrice.toLocaleString("fa-IR") + " قلم بدون قیمت در این جمع حساب نشده" : "");
+}
+document.addEventListener("change", e => { if (e.target.name === "paymentTerm") updateCartSum(); });
 function updateCartBar() {
+  updateCartSum();
   const { items, qty } = cartTotals();
   document.body.classList.toggle("has-cart", items > 0);
   cartBar.hidden = items === 0;
@@ -1219,6 +1232,7 @@ function finishOrder(msg, href, linkText, opts) {
   cart.clear(); saveCart(); codes.forEach(refreshOrd); updateCartBar(); closeCart();
   document.getElementById("cartNote").value = "";
   document.querySelectorAll('input[name="paymentTerm"]').forEach(x=>x.checked=false);
+  updateCartSum();
   document.getElementById("doneIcon").innerHTML = opts.ok ? ICON_OK : ICON_GO;
   document.getElementById("doneTitle").textContent = opts.title || "انجام شد";
   document.getElementById("doneMsg").textContent = msg;
@@ -1250,7 +1264,7 @@ function orderText() {
     if (i > 1) lines.push("_______");
     lines.push(`${i++}) ${p.name}`, `   کد: ${code} | تعداد: ${n} ${p.unit || "عدد"}`, `   قیمت واحد: ${faNum(pricing.price)} ریال | مبلغ: ${faNum(lineTotal)} ریال`);
   });
-  lines.push("————————", "جمع کل: " + faNum(total) + " ریال");
+  lines.push("————————", "جمع کل (حدودی): " + faNum(total) + " ریال");
   if (note) lines.push("توضیحات: " + note);
   return lines.join("\n");
 }
@@ -1876,14 +1890,23 @@ window.addEventListener('online', loadPublicStock);
  function priceOptions(code){const p=(typeof productPrices!=='undefined'&&productPrices[String(code)])||{};const order=['cash','check','d6090','d90120','single'];return order.filter(k=>p[k]!==undefined&&Number(p[k])>0).map(k=>({key:k,label:priceLabels[k]||k,price:Number(p[k])}));}
  function defaultPriceType(code){const opts=priceOptions(code);return (opts.find(o=>o.key==='single')||opts.find(o=>o.key==='cash')||opts[0]||{key:'manual',price:0}).key;}
  function defaultPrice(code,type){const opts=priceOptions(code);return (opts.find(o=>o.key===type)||opts[0]||{price:0}).price;}
- function add(p){const old=lines.find(x=>x.code===String(p.code));if(old){old.qty++;}else{const priceType=defaultPriceType(p.code);lines.push({code:String(p.code),name:p.name,unit:p.unit||'عدد',qty:1,priceType,price:defaultPrice(p.code,priceType)});} $('invSearch').value='';$('invResults').innerHTML='';render()}
+ function add(p){const old=lines.find(x=>x.code===String(p.code));if(old){old.qty++;lines.splice(lines.indexOf(old),1);lines.push(old);}else{const priceType=defaultPriceType(p.code);lines.push({code:String(p.code),name:p.name,unit:p.unit||'عدد',qty:1,priceType,price:defaultPrice(p.code,priceType)});} $('invSearch').value='';$('invResults').innerHTML='';render();focusField(lines.length-1,'qty')}
+ function focusField(i,k){const el=$('invRows').querySelector(`input[data-i="${i}"][data-k="${k}"]`);if(!el)return;el.focus();el.select();el.closest('tr').scrollIntoView({block:'nearest'})}
+ const num=v=>Number(String(v).replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776).replace(/[٠-٩]/g,d=>d.charCodeAt(0)-1632).replace(/[٫\/]/g,'.').replace(/[^0-9.]/g,''))||0;
+ const money=v=>v>0?Number(v).toLocaleString('en-US'):'';
+ function totals(){const sub=lines.reduce((a,x)=>a+x.qty*x.price,0),disc=Math.min(sub,Math.max(0,Number($('invDiscount').value)||0));$('invSubtotal').textContent=fa(sub)+' ریال';$('invDiscountView').textContent=fa(disc)+' ریال';$('invGrand').textContent=fa(sub-disc)+' ریال'}
  function stockInfo(code){const st=window.QP_STOCK;if(!st)return {text:'موجودی فعلی: نامشخص',cls:'unknown'};const v=st[String(code)];if(v===undefined||v===null)return {text:'موجودی فعلی: ثبت نشده',cls:'unknown'};const n=Number(v);if(!Number.isFinite(n))return {text:'موجودی فعلی: نامشخص',cls:'unknown'};if(n<=0)return {text:'موجودی فعلی: ناموجود',cls:'zero'};return {text:'موجودی فعلی: '+fa(n)+' '+(products.find(p=>String(p.code)===String(code))?.unit||'عدد'),cls:n<=3?'low':''};}
  // جست‌وجوی فاکتور دقیقاً از نرمال‌سازی و منطق رتبه‌بندی جست‌وجوی اصلی سایت استفاده می‌کند.
  function findInvoiceProducts(raw){return SmartSearch.search(raw).list.slice(0,24).map(x=>x.p)}
+ $('invSearch').addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();const f=$('invResults').querySelector('button');if(f)f.click()});
  $('invSearch').addEventListener('input',()=>{const raw=$('invSearch').value.trim(),box=$('invResults');if(raw.length<1){box.innerHTML='';return}if(raw.length<2&&!/\d/.test(raw)){box.innerHTML='';return}const found=findInvoiceProducts(raw);box.innerHTML=found.map((p,i)=>`<button type="button" class="inv-result" data-idx="${i}"><span>${esc(p.name)}</span><small>کد: ${esc(p.code)} · واحد: ${esc(p.unit||'عدد')} · ${esc(stockInfo(p.code).text)}</small></button>`).join('')||'<small>کالایی پیدا نشد. عبارت دیگری را امتحان کنید.</small>';box.querySelectorAll('button').forEach((b,i)=>b.addEventListener('click',()=>add(found[i])))});
- function render(){const body=$('invRows');if(!lines.length)body.innerHTML='<tr><td colspan="8">هنوز کالایی اضافه نشده است.</td></tr>';else body.innerHTML=lines.map((x,i)=>{const opts=priceOptions(x.code);const selected=opts.some(o=>o.key===x.priceType)?x.priceType:(opts[0]?.key||'manual');const selector=opts.length?`<select data-i="${i}" data-k="priceType" aria-label="انتخاب نوع قیمت" ${opts.length<2?'disabled':''}>${opts.map(o=>`<option value="${o.key}" ${o.key===selected?'selected':''}>${esc(o.label)} - ${fa(o.price)}</option>`).join('')}</select>`:'';const st=stockInfo(x.code);return `<tr class="inv-row"><td>${fa(i+1)}</td><td>${esc(x.name)}</td><td>کد کالا: ${esc(x.code)}</td><td><div class="inv-qty"><button type="button" data-step="-1" data-i="${i}" aria-label="کم کردن تعداد">−</button><input type="number" min="0.001" step="any" value="${x.qty}" data-i="${i}" data-k="qty" aria-label="تعداد"><button type="button" data-step="1" data-i="${i}" aria-label="زیاد کردن تعداد">+</button></div></td><td>${esc(x.unit)}</td><td>${selector}<div class="inv-manual-price"><label for="invManualPrice${i}">ثبت قیمت دلخواه (ریال)</label><input id="invManualPrice${i}" type="number" min="0" step="1" value="${x.price}" data-i="${i}" data-k="price" placeholder="مبلغ دلخواه را وارد کنید" aria-label="ثبت قیمت دلخواه به ریال"></div></td><td>${fa(x.qty*x.price)} ریال</td><td><button type="button" class="inv-del" data-del="${i}">حذف</button></td><td class="inv-stock ${st.cls}">${st.text}</td></tr>`}).join('');
- body.querySelectorAll('input').forEach(inp=>inp.addEventListener('change',()=>{const x=lines[Number(inp.dataset.i)];x[inp.dataset.k]=Math.max(inp.dataset.k==='qty'?0.001:0,Number(inp.value)||0);render()}));body.querySelectorAll('[data-step]').forEach(btn=>btn.addEventListener('click',()=>{const x=lines[Number(btn.dataset.i)];x.qty=Math.max(0.001,Math.round((x.qty+Number(btn.dataset.step))*1000)/1000);render()}));body.querySelectorAll('select[data-k="priceType"]').forEach(sel=>sel.addEventListener('change',()=>{const x=lines[Number(sel.dataset.i)];x.priceType=sel.value;x.price=defaultPrice(x.code,sel.value);render()}));body.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{lines.splice(Number(b.dataset.del),1);render()}));
- const sub=lines.reduce((a,x)=>a+x.qty*x.price,0),disc=Math.min(sub,Math.max(0,Number($('invDiscount').value)||0));$('invSubtotal').textContent=fa(sub)+' ریال';$('invDiscountView').textContent=fa(disc)+' ریال';$('invGrand').textContent=fa(sub-disc)+' ریال';}
+ function render(){const body=$('invRows');if(!lines.length)body.innerHTML='<tr><td colspan="8">هنوز کالایی اضافه نشده است.</td></tr>';else body.innerHTML=lines.map((x,i)=>{const opts=priceOptions(x.code);const selected=opts.some(o=>o.key===x.priceType)?x.priceType:(opts[0]?.key||'manual');const selector=opts.length?`<select data-i="${i}" data-k="priceType" aria-label="انتخاب نوع قیمت" ${opts.length<2?'disabled':''}>${opts.map(o=>`<option value="${o.key}" ${o.key===selected?'selected':''}>${esc(o.label)} - ${fa(o.price)}</option>`).join('')}</select>`:'';const st=stockInfo(x.code);return `<tr class="inv-row"><td>${fa(i+1)}</td><td>${esc(x.name)}</td><td>کد کالا: ${esc(x.code)}</td><td><div class="inv-qty"><button type="button" data-step="-1" data-i="${i}" aria-label="کم کردن تعداد">−</button><input type="text" inputmode="decimal" enterkeyhint="next" value="${x.qty}" data-i="${i}" data-k="qty" aria-label="تعداد"><button type="button" data-step="1" data-i="${i}" aria-label="زیاد کردن تعداد">+</button></div></td><td>${esc(x.unit)}</td><td>${selector}<div class="inv-manual-price"><label for="invManualPrice${i}">ثبت قیمت دلخواه (ریال)</label><input id="invManualPrice${i}" type="text" inputmode="numeric" enterkeyhint="done" value="${money(x.price)}" data-i="${i}" data-k="price" placeholder="مبلغ دلخواه را وارد کنید" aria-label="ثبت قیمت دلخواه به ریال"></div></td><td>${fa(x.qty*x.price)} ریال</td><td><button type="button" class="inv-del" data-del="${i}">حذف</button></td><td class="inv-stock ${st.cls}">${st.text}</td></tr>`}).reverse().join('');
+ body.querySelectorAll('input').forEach(inp=>{const i=Number(inp.dataset.i),k=inp.dataset.k,x=lines[i];
+ inp.addEventListener('focus',()=>inp.select());
+ inp.addEventListener('input',()=>{x[k]=num(inp.value);if(k==='price')inp.value=money(x[k]);inp.closest('tr').cells[6].textContent=fa(x.qty*x.price)+' ریال';totals()});
+ inp.addEventListener('blur',()=>{if(k==='qty'&&!(x.qty>0)){x.qty=1;inp.value=1;inp.closest('tr').cells[6].textContent=fa(x.price)+' ریال';totals()}});
+ inp.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();if(k==='qty')focusField(i,'price');else{inp.blur();$('invSearch').focus();$('invSearch').scrollIntoView({block:'nearest'})}})});body.querySelectorAll('[data-step]').forEach(btn=>btn.addEventListener('click',()=>{const x=lines[Number(btn.dataset.i)];x.qty=Math.max(0.001,Math.round((x.qty+Number(btn.dataset.step))*1000)/1000);render()}));body.querySelectorAll('select[data-k="priceType"]').forEach(sel=>sel.addEventListener('change',()=>{const x=lines[Number(sel.dataset.i)];x.priceType=sel.value;x.price=defaultPrice(x.code,sel.value);render()}));body.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{lines.splice(Number(b.dataset.del),1);render()}));
+ totals()}
  $('invDiscount').addEventListener('input',render);
  $('invClear').addEventListener('click',()=>{lines=[];$('invCustomer').value='';$('invPhone').value='';$('invDiscount').value=0;render()});
  async function pdfLib(){if(window.html2pdf)return true;return new Promise(resolve=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';s.onload=()=>resolve(!!window.html2pdf);s.onerror=()=>resolve(false);document.head.appendChild(s)})}
