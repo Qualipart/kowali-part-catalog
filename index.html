@@ -1247,6 +1247,7 @@ function orderText() {
   cart.forEach((n, code) => {
     const p = byCode.get(code), pricing = orderPrice(code), lineTotal = pricing.price * n;
     total += lineTotal;
+    if (i > 1) lines.push("_______");
     lines.push(`${i++}) ${p.name}`, `   کد: ${code} | تعداد: ${n} ${p.unit || "عدد"}`, `   قیمت واحد: ${faNum(pricing.price)} ریال | مبلغ: ${faNum(lineTotal)} ریال`);
   });
   lines.push("————————", "جمع کل: " + faNum(total) + " ریال");
@@ -1299,8 +1300,6 @@ directBtn.addEventListener("click", async () => {
     items: [...cart].map(([code, n]) => { const p = byCode.get(code), pricing = orderPrice(code); return { code, name: p.name, unit: p.unit || "عدد", qty: n, priceType: pricing.type, unitPrice: pricing.price, totalPrice: pricing.price * n }; })
   };
   let lastError = null, sent = false, direct = false, fileSent = false;
-  const ref = Date.now().toString(36).slice(-6).toUpperCase(); // شماره پیگیری برای تشخیص سفارش تکراری
-  body.note += "\nشماره پیگیری: " + ref;
   try {
     for (let attempt = 1; attempt <= 3; attempt++) { // بار اول Cloudflare، بعد ارسال مستقیم
       
@@ -1309,7 +1308,7 @@ directBtn.addEventListener("click", async () => {
         try {
           const fd = new FormData();
           fd.append("chat_id", EITAA_CHAT);
-          fd.append("text", orderText() + "\nنحوه تسویه: " + payment + "\nشماره پیگیری: " + ref);
+          fd.append("text", orderText() + "\nنحوه تسویه: " + payment);
           // مرورگر اجازه خواندن پاسخ را نمی‌دهد؛ موفقیت یعنی سرور ایتایار پاسخ داده است
           await fetch("https://eitaayar.ir/api/" + EITAA_TOKEN + "/sendMessage", { method: "POST", mode: "no-cors", body: fd, signal: ctl.signal });
           sent = direct = true;
@@ -1320,7 +1319,7 @@ directBtn.addEventListener("click", async () => {
               const up = new FormData();
               up.append("chat_id", EITAA_CHAT);
               up.append("file", f.blob, f.fname);
-              up.append("caption", "فایل پارسیان - شماره پیگیری: " + ref);
+              up.append("caption", "فایل پارسیان");
               const c2 = new AbortController(), t2 = setTimeout(() => c2.abort(), 20000);
               try { await fetch("https://eitaayar.ir/api/" + EITAA_TOKEN + "/sendFile", { method: "POST", mode: "no-cors", body: up, signal: c2.signal }); fileSent = true; }
               finally { clearTimeout(t2); }
