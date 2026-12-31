@@ -647,6 +647,26 @@ try { savedExtra = JSON.parse(localStorage.getItem('qp_extra') || '{}') || {}; }
   const have = new Set(products.map(p => String(p.code)));
   Object.values(savedExtra).forEach(p => { if (p && p.code && p.name && !have.has(String(p.code))) products.push(p); });
 }
+// نام کالا بر اساس کد، از stock.json گرفته می‌شود
+let savedNames = {};
+try { savedNames = JSON.parse(localStorage.getItem('qp_names') || '{}') || {}; } catch (e) {}
+products.forEach(p => { const n = savedNames[String(p.code)]; if (n) p.name = n; });
+function applyNames(list) {
+  const names = {};
+  list.forEach(item => {
+    const n = String((item && item.name) || '').trim();
+    if (n && item.code !== undefined && item.code !== null) names[String(item.code)] = n;
+  });
+  let changed = false;
+  products.forEach(p => {
+    const n = names[String(p.code)];
+    if (n && n !== p.name) { p.name = n; changed = true; }
+  });
+  try { localStorage.setItem('qp_names', JSON.stringify(names)); } catch (e) { return; }
+  // تازه‌سازی صفحه تا جستجو هم نام جدید را بشناسد
+  const busy = window.scrollY > 200 || document.querySelector('.open') || document.getElementById('q')?.value;
+  if (changed && !busy) location.reload();
+}
 function addNewProducts(list) {
   const have = new Set(products.map(p => String(p.code)));
   let added = false;
@@ -1700,6 +1720,7 @@ async function loadPublicStock() {
     if (!Object.keys(stockMap).length) throw new Error('stock_empty');
     try { localStorage.setItem('qp_last_stock', JSON.stringify(stockMap)); } catch (e) {}
     applyStock(stockMap);
+    applyNames(list);
     addNewProducts(list);
     publicStockError = false;
     stockLoadedOnce = true;
